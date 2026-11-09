@@ -433,6 +433,14 @@ fn medallon(ui: &mut Ui, preset: &Preset, activo: bool, icono: Option<TextureHan
     respuesta.on_hover_text(&preset.nombre).clicked()
 }
 
+fn barra_separada(ui: &mut Ui) {
+    let mut barra = egui::style::ScrollStyle::solid();
+    barra.bar_width = 8.0;
+    barra.bar_inner_margin = 14.0;
+    barra.dormant_handle_opacity = 0.35;
+    ui.spacing_mut().scroll = barra;
+}
+
 fn carrusel(
     ui: &mut Ui,
     presets: &[Preset],
@@ -451,6 +459,7 @@ fn carrusel(
         });
         return;
     }
+    barra_separada(ui);
     egui::ScrollArea::horizontal()
         .id_salt("carrusel")
         .show(ui, |ui| {
@@ -1017,7 +1026,7 @@ fn vista(
 
     let zona_carrusel = Rect::from_min_max(
         Pos2::new(marco.left(), y_nombre + 50.0),
-        Pos2::new(marco.right(), y_nombre + 140.0),
+        Pos2::new(marco.right(), y_nombre + 160.0),
     );
     recalibrar_pendiente(params, estado, gui);
     match gui.editando {

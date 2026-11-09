@@ -613,6 +613,7 @@ impl eframe::App for App {
             .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(40, 30)))
             .show(ctx, |ui| {
                 pintar_fondo(ui);
+                barra_separada(ui);
                 egui::ScrollArea::vertical()
                     .id_salt("pagina")
                     .auto_shrink([false, false])
@@ -626,6 +627,14 @@ impl eframe::App for App {
             });
         self.confirmar_borrado(ctx);
     }
+}
+
+fn barra_separada(ui: &mut Ui) {
+    let mut barra = egui::style::ScrollStyle::solid();
+    barra.bar_width = 8.0;
+    barra.bar_inner_margin = 14.0;
+    barra.dormant_handle_opacity = 0.35;
+    ui.spacing_mut().scroll = barra;
 }
 
 pub fn visuales() -> egui::Visuals {
