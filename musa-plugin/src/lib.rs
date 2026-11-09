@@ -7,6 +7,7 @@ use presets::Aplicador;
 
 use nih_plug::prelude::*;
 
+mod ajustes;
 pub mod dsp;
 mod gui;
 mod iconos;
@@ -20,6 +21,7 @@ pub struct Estado {
     pub vigente: AtomicI32,
     pub encendidos: AtomicU16,
     pub recargas: AtomicU32,
+    pub ediciones: AtomicU32,
 }
 
 impl Default for Estado {
@@ -29,6 +31,7 @@ impl Default for Estado {
             vigente: AtomicI32::new(-1),
             encendidos: AtomicU16::new(0),
             recargas: AtomicU32::new(0),
+            ediciones: AtomicU32::new(0),
         }
     }
 }
@@ -44,8 +47,30 @@ pub fn recargar_presets(params: &MusaParams) {
         .into_iter()
         .map(|(_, p)| p)
         .collect();
-    if let Ok(mut guardados) = params.presets.write() {
-        *guardados = presets::fusionar(&guardados, &en_disco);
+    let (mut fusionados, previos) = match params.presets.read() {
+        Ok(guardados) => (presets::fusionar(&guardados, &en_disco), guardados.clone()),
+        Err(_) => return,
+    };
+    for preset in &mut fusionados {
+        musa_catalogo::validar(&mut preset.pedales);
+    }
+    let vigentes = params
+        .calibracion
+        .read()
+        .is_ok_and(|v| *v == presets::VERSION_CALIBRACION);
+    let compensaciones = match params.compensaciones.read() {
+        Ok(actuales) if vigentes => presets::calibrar_todos(&fusionados, &previos, &actuales),
+        Ok(_) => presets::calibrar_todos(&fusionados, &[], &[]),
+        Err(_) => return,
+    };
+    if let (Ok(mut lista), Ok(mut niveles), Ok(mut version)) = (
+        params.presets.write(),
+        params.compensaciones.write(),
+        params.calibracion.write(),
+    ) {
+        *lista = fusionados;
+        *niveles = compensaciones;
+        *version = presets::VERSION_CALIBRACION;
     }
 }
 
@@ -55,6 +80,7 @@ pub struct Musa {
     cadena: Cadena,
     aplicador: Aplicador,
     recargas_vistas: u32,
+    ediciones_vistas: u32,
     entrada_mono: bool,
 }
 
@@ -66,6 +92,7 @@ impl Default for Musa {
             cadena: Cadena::completa(),
             aplicador: Aplicador::default(),
             recargas_vistas: 0,
+            ediciones_vistas: 0,
             entrada_mono: false,
         }
     }
@@ -138,10 +165,25 @@ impl Plugin for Musa {
             self.recargas_vistas = recargas;
             self.aplicador.invalidar();
         }
-        if let Ok(presets) = self.params.presets.try_read() {
+        let ediciones = self.estado.ediciones.load(Ordering::Acquire);
+        if ediciones != self.ediciones_vistas {
+            self.ediciones_vistas = ediciones;
+            self.aplicador.invalidar();
+        }
+        self.cadena.fijar_entrada_db(self.params.entrada.value());
+        self.cadena.fijar_gabinete(self.params.gabinete.value());
+        if let (Ok(presets), Ok(compensaciones)) = (
+            self.params.presets.try_read(),
+            self.params.compensaciones.try_read(),
+        ) {
             let indice = self.params.preset.value().max(0) as usize;
-            self.aplicador
-                .actualizar(&mut self.cadena, &presets, indice, self.params.modos());
+            self.aplicador.actualizar(
+                &mut self.cadena,
+                &presets,
+                &compensaciones,
+                indice,
+                self.params.modos(),
+            );
         }
         let vigente = self.aplicador.vigente().map_or(-1, |v| v as i32);
         self.estado.vigente.store(vigente, Ordering::Relaxed);
@@ -160,7 +202,7 @@ impl Plugin for Musa {
             der.copy_from_slice(izq);
         }
         self.cadena.procesar(izq, der);
-        ProcessStatus::Normal
+        ProcessStatus::KeepAlive
     }
 }
 

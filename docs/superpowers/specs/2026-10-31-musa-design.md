@@ -113,8 +113,9 @@ Reglas (heredadas del diseño original):
 
 Componentes de IA (iguales al diseño original): Ollama 0.40.13 ya instalado con `qwen3.5:2b-q4_K_M`
 (default) y `4b`; FastSD CPU con SDXS-512 o SD-Turbo vía API REST (pendiente de instalar y medir);
-Qwen3-TTS 0.6B CustomVoice: primero prueba acotada (≤ ½ día) de `qwen3-tts-rs` en proceso; si no
-genera voz en CPU o no libera la RAM, sidecar Python con encender/apagar como FastSD.
+Voz: **Pocket TTS** (Kyutai, modelo `spanish`, voz "lola"), lanzado como proceso por aviso;
+admite clonación con un `.wav` de referencia. Qwen3-TTS se probó y se descartó por acento y costo
+(ver `docs/mediciones.md`).
 
 ## 6. El plugin
 

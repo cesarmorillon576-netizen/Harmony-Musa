@@ -1,22 +1,66 @@
 use std::collections::BTreeMap;
+use std::f32::consts::TAU;
 
-use super::Pedal;
+use super::{valor, Pedal, Rampa};
 
-#[derive(Default)]
-pub struct Tremolo;
+const SUAVIZADO_CUADRADA_MS: f32 = 4.0;
+
+pub struct Tremolo {
+    fs: f32,
+    fase: f32,
+    velocidad: f32,
+    profundidad: Rampa,
+    cuadrada: bool,
+    borde: Rampa,
+}
+
+impl Default for Tremolo {
+    fn default() -> Self {
+        Self {
+            fs: 48_000.0,
+            fase: 0.0,
+            velocidad: 5.0,
+            profundidad: Rampa::nueva(30.0),
+            cuadrada: false,
+            borde: Rampa::nueva(SUAVIZADO_CUADRADA_MS),
+        }
+    }
+}
 
 impl Pedal for Tremolo {
-    fn preparar(&mut self, _frecuencia: f32, _max_bloque: usize) {
-        todo!("Tarea 6")
+    fn preparar(&mut self, frecuencia: f32, _max_bloque: usize) {
+        self.fs = frecuencia;
+        self.profundidad.preparar(frecuencia);
+        self.borde.preparar(frecuencia);
     }
+
     fn reiniciar(&mut self) {
-        todo!("Tarea 6")
+        self.fase = 0.0;
+        self.profundidad.saltar();
+        self.borde.fijar(1.0);
     }
-    fn aplicar(&mut self, _valores: &BTreeMap<String, f32>) {
-        todo!("Tarea 6")
+
+    fn aplicar(&mut self, valores: &BTreeMap<String, f32>) {
+        self.velocidad = valor(valores, "velocidad_hz", 5.0).max(0.01);
+        self.profundidad
+            .objetivo(valor(valores, "profundidad", 0.6).clamp(0.0, 1.0));
+        self.cuadrada = valor(valores, "forma", 0.0) >= 0.5;
     }
-    fn procesar(&mut self, _izq: &mut [f32], _der: &mut [f32]) {
-        todo!("Tarea 6")
+
+    fn procesar(&mut self, izq: &mut [f32], der: &mut [f32]) {
+        for (l, r) in izq.iter_mut().zip(der.iter_mut()) {
+            let profundidad = self.profundidad.siguiente();
+            let onda = if self.cuadrada {
+                self.borde.objetivo(if self.fase < 0.5 { 1.0 } else { 0.0 });
+                1.0 - self.borde.siguiente()
+            } else {
+                0.5 - 0.5 * (TAU * self.fase).cos()
+            };
+            let ganancia = 1.0 - profundidad * onda;
+            *l *= ganancia;
+            *r *= ganancia;
+            self.fase = (self.fase + self.velocidad / self.fs).fract();
+        }
     }
 }
 

@@ -1,11 +1,16 @@
 use std::path::PathBuf;
 
-use musa_catalogo::{Preset, ORDEN_CADENA, PEDALES};
+use std::collections::BTreeMap;
+
+use musa_catalogo::{PedalId, Preset, ORDEN_CADENA, PEDALES};
 
 use crate::dsp::Cadena;
 use crate::params::Modo;
 
 pub const MAXIMO_PRESETS: usize = 32;
+pub const VERSION_CALIBRACION: u32 = 2;
+
+static VACIO: BTreeMap<String, f32> = BTreeMap::new();
 
 pub fn dir_presets() -> PathBuf {
     let base = std::env::var_os("XDG_DATA_HOME")
@@ -43,6 +48,71 @@ pub fn etiqueta_preset(presets: &[Preset], indice: i32) -> String {
         .unwrap_or_else(|| format!("{} · vacío", indice + 1))
 }
 
+const NIVEL_CALIBRACION_DB: f32 = -18.0;
+const FS_CALIBRACION: f32 = 48_000.0;
+
+fn senal_de_calibracion() -> Vec<f32> {
+    let fs = FS_CALIBRACION;
+    (0..(fs * 1.5) as usize)
+        .map(|i| {
+            let t = i as f32 / fs;
+            let decae = (-4.0 * (t % 0.75)).exp() * 10f32.powf(NIVEL_CALIBRACION_DB / 20.0);
+            decae
+                * [196.0f32, 246.9, 293.7]
+                    .iter()
+                    .map(|f| (std::f32::consts::TAU * f * t).sin())
+                    .sum::<f32>()
+                / 3.0
+        })
+        .collect()
+}
+
+fn potencia(s: &[f32]) -> f32 {
+    s.iter().map(|x| x * x).sum::<f32>() / s.len().max(1) as f32
+}
+
+pub fn calibrar(preset: &Preset) -> f32 {
+    let mut cadena = Cadena::completa();
+    cadena.preparar(FS_CALIBRACION, 512);
+    let mut aplicador = Aplicador::default();
+    let mut modos = [Modo::SegunPreset; PEDALES];
+    modos[posicion(PedalId::Puerta)] = Modo::Apagado;
+    aplicador.actualizar(&mut cadena, std::slice::from_ref(preset), &[0.0], 0, modos);
+    let entrada = senal_de_calibracion();
+    let (mut izq, mut der) = (entrada.clone(), entrada.clone());
+    for (a, b) in izq.chunks_mut(512).zip(der.chunks_mut(512)) {
+        cadena.procesar(a, b);
+    }
+    let mitad = entrada.len() / 3;
+    let salida = 0.5 * (potencia(&izq[mitad..]) + potencia(&der[mitad..]));
+    let original = potencia(&entrada[mitad..]);
+    if salida <= 1e-12 {
+        return 0.0;
+    }
+    (10.0 * (original / salida).log10()).clamp(-40.0, 12.0)
+}
+
+pub fn calibrar_todos(presets: &[Preset], previos: &[Preset], compensaciones: &[f32]) -> Vec<f32> {
+    presets
+        .iter()
+        .map(|p| {
+            previos
+                .iter()
+                .zip(compensaciones)
+                .find(|(q, _)| q.id == p.id && q.pedales == p.pedales)
+                .map(|(_, c)| *c)
+                .unwrap_or_else(|| calibrar(p))
+        })
+        .collect()
+}
+
+fn posicion(id: PedalId) -> usize {
+    ORDEN_CADENA
+        .iter()
+        .position(|p| *p == id)
+        .expect("todo PedalId está en ORDEN_CADENA")
+}
+
 pub struct Aplicador {
     vigente: Option<usize>,
     modos: [Modo; PEDALES],
@@ -70,6 +140,7 @@ impl Aplicador {
         &mut self,
         cadena: &mut Cadena,
         presets: &[Preset],
+        compensaciones: &[f32],
         indice: usize,
         modos: [Modo; PEDALES],
     ) {
@@ -83,9 +154,20 @@ impl Aplicador {
             return;
         }
         if cambio_preset {
+            cadena.fijar_compensacion_db(
+                nuevo
+                    .and_then(|i| compensaciones.get(i))
+                    .copied()
+                    .unwrap_or(0.0),
+            );
             if let Some(i) = nuevo {
-                for (id, config) in &presets[i].pedales {
-                    cadena.aplicar(*id, &config.valores);
+                for id in ORDEN_CADENA {
+                    let valores = presets[i]
+                        .pedales
+                        .get(&id)
+                        .map(|c| &c.valores)
+                        .unwrap_or(&VACIO);
+                    cadena.aplicar(id, valores);
                 }
             }
         }
@@ -220,9 +302,10 @@ mod tests {
     #[test]
     fn sin_presets_es_identidad() {
         let mut cadena = Cadena::completa();
+        cadena.fijar_gabinete(false);
         cadena.preparar(48_000.0, 512);
         let mut aplicador = Aplicador::default();
-        aplicador.actualizar(&mut cadena, &[], 0, SEGUN);
+        aplicador.actualizar(&mut cadena, &[], &[], 0, SEGUN);
         let original = seno(440.0, 0.5, 4800, 48_000.0);
         let (mut izq, mut der) = (original.clone(), original.clone());
         cadena.procesar(&mut izq, &mut der);
@@ -241,7 +324,7 @@ mod tests {
             "2026-11-01T00:00:00Z",
             &[(PedalId::Delay, 0.4)],
         )];
-        aplicador.actualizar(&mut cadena, &presets, 0, SEGUN);
+        aplicador.actualizar(&mut cadena, &presets, &[], 0, SEGUN);
         assert_eq!(aplicador.vigente(), Some(0));
         assert!(aplicador.efectivo()[posicion(PedalId::Delay)]);
         assert!(cadena.encendido(PedalId::Delay));
@@ -262,9 +345,9 @@ mod tests {
                 )
             })
             .collect();
-        aplicador.actualizar(&mut cadena, &presets, 2, SEGUN);
+        aplicador.actualizar(&mut cadena, &presets, &[], 2, SEGUN);
         let antes = aplicador.efectivo();
-        aplicador.actualizar(&mut cadena, &presets, 20, SEGUN);
+        aplicador.actualizar(&mut cadena, &presets, &[], 20, SEGUN);
         assert_eq!(aplicador.vigente(), Some(2));
         assert_eq!(aplicador.efectivo(), antes);
     }
@@ -281,7 +364,7 @@ mod tests {
         )];
         let mut modos = SEGUN;
         modos[posicion(PedalId::Reverb)] = Modo::Apagado;
-        aplicador.actualizar(&mut cadena, &presets, 0, modos);
+        aplicador.actualizar(&mut cadena, &presets, &[], 0, modos);
         assert!(!aplicador.efectivo()[posicion(PedalId::Reverb)]);
     }
 
@@ -297,7 +380,7 @@ mod tests {
         )];
         let mut modos = SEGUN;
         modos[posicion(PedalId::Chorus)] = Modo::Encendido;
-        aplicador.actualizar(&mut cadena, &presets, 0, modos);
+        aplicador.actualizar(&mut cadena, &presets, &[], 0, modos);
         assert!(aplicador.efectivo()[posicion(PedalId::Chorus)]);
         assert!(cadena.encendido(PedalId::Chorus));
     }
@@ -312,12 +395,12 @@ mod tests {
             "2026-11-01T00:00:00Z",
             &[(PedalId::Delay, 0.4)],
         )];
-        aplicador.actualizar(&mut cadena, &presets, 0, SEGUN);
+        aplicador.actualizar(&mut cadena, &presets, &[], 0, SEGUN);
         assert_no_alloc::assert_no_alloc(|| {
-            aplicador.actualizar(&mut cadena, &presets, 0, SEGUN);
+            aplicador.actualizar(&mut cadena, &presets, &[], 0, SEGUN);
             let mut modos = SEGUN;
             modos[0] = Modo::Encendido;
-            aplicador.actualizar(&mut cadena, &presets, 0, modos);
+            aplicador.actualizar(&mut cadena, &presets, &[], 0, modos);
         });
     }
 
@@ -330,5 +413,121 @@ mod tests {
         assert_eq!(etiqueta_preset(&presets, 1), "B");
         assert_eq!(etiqueta_preset(&presets, 7), "8 · vacío");
         assert_eq!(etiqueta_preset(&[], 0), "1 · vacío");
+    }
+
+    mod volumen {
+        use super::*;
+        use crate::dsp::pruebas::{pico, rasgueos, rms_db};
+
+        const FS: f32 = 48_000.0;
+
+        fn con(id: &str, pedales: &[(PedalId, &[(&str, f32)])]) -> Preset {
+            let mut p = preset(id, "2026-11-01T00:00:00Z", &[]);
+            for (pedal, pares) in pedales {
+                p.pedales.insert(
+                    *pedal,
+                    PedalConfig {
+                        activo: true,
+                        valores: pares.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
+                    },
+                );
+            }
+            p
+        }
+
+        fn ambiente() -> Preset {
+            con(
+                "amb",
+                &[
+                    (
+                        PedalId::Chorus,
+                        &[("mezcla", 0.6), ("profundidad", 0.6), ("velocidad_hz", 0.8)],
+                    ),
+                    (
+                        PedalId::Reverb,
+                        &[("mezcla", 0.6), ("tamano", 0.9), ("amortiguacion", 0.4)],
+                    ),
+                ],
+            )
+        }
+
+        fn distorsion() -> Preset {
+            con(
+                "dist",
+                &[(
+                    PedalId::Overdrive,
+                    &[
+                        ("ganancia_db", 34.0),
+                        ("tono", 0.5),
+                        ("mezcla", 1.0),
+                        ("modo", 2.0),
+                    ],
+                )],
+            )
+        }
+
+        fn limpio() -> Preset {
+            con(
+                "limpio",
+                &[(
+                    PedalId::Puerta,
+                    &[("umbral_db", -60.0), ("release_ms", 150.0)],
+                )],
+            )
+        }
+
+        fn tocar(presets: &[Preset], cambios: &[(usize, usize)], senal: &[f32]) -> Vec<f32> {
+            let compensaciones: Vec<f32> = presets.iter().map(calibrar).collect();
+            let mut cadena = Cadena::completa();
+            cadena.preparar(FS, 512);
+            let mut aplicador = Aplicador::default();
+            let (mut izq, mut der) = (senal.to_vec(), senal.to_vec());
+            let mut indice = 0;
+            for (n, (a, b)) in izq.chunks_mut(512).zip(der.chunks_mut(512)).enumerate() {
+                if let Some((_, i)) = cambios.iter().find(|(muestra, _)| *muestra / 512 == n) {
+                    indice = *i;
+                }
+                aplicador.actualizar(&mut cadena, presets, &compensaciones, indice, SEGUN);
+                cadena.procesar(a, b);
+            }
+            izq
+        }
+
+        #[test]
+        fn calibracion_iguala_el_volumen() {
+            let entrada = rasgueos(-18.0, 3.0, FS);
+            for p in [ambiente(), distorsion(), limpio()] {
+                let salida = tocar(&[p.clone()], &[], &entrada);
+                let diferencia = rms_db(&salida[48_000..]) - rms_db(&entrada[48_000..]);
+                assert!(
+                    diferencia.abs() < 1.5,
+                    "{} cambia el volumen {diferencia} dB",
+                    p.id
+                );
+            }
+        }
+
+        #[test]
+        fn cambiar_a_distorsion_no_da_golpe() {
+            let entrada = rasgueos(-18.0, 4.0, FS);
+            let salida = tocar(&[limpio(), distorsion()], &[(96_000, 1)], &entrada);
+            let golpe = pico(&salida[96_000..96_000 + 9_600]);
+            let estable = pico(&salida[144_000..]);
+            let db = 20.0 * (golpe / estable).log10();
+            assert!(db < 3.0, "al cambiar sale {db} dB más fuerte que estable");
+        }
+
+        #[test]
+        fn regresar_a_limpio_no_queda_enterrado() {
+            let entrada = rasgueos(-18.0, 4.0, FS);
+            let salida = tocar(&[distorsion(), limpio()], &[(96_000, 1)], &entrada);
+            let despues = rms_db(&salida[96_000 + 4_800..96_000 + 24_000]);
+            let referencia = rms_db(&entrada[96_000 + 4_800..96_000 + 24_000]);
+            assert!(
+                (despues - referencia).abs() < 3.0,
+                "tras regresar suena {} dB",
+                despues - referencia
+            );
+        }
     }
 }

@@ -25,8 +25,20 @@ pub struct MusaParams {
     #[persist = "presets"]
     pub presets: Arc<RwLock<Vec<Preset>>>,
 
+    #[persist = "compensaciones"]
+    pub compensaciones: Arc<RwLock<Vec<f32>>>,
+
+    #[persist = "calibracion"]
+    pub calibracion: Arc<RwLock<u32>>,
+
     #[id = "preset"]
     pub preset: IntParam,
+
+    #[id = "entrada"]
+    pub entrada: FloatParam,
+
+    #[id = "gabinete"]
+    pub gabinete: BoolParam,
 
     #[id = "modo_puerta"]
     pub modo_puerta: EnumParam<Modo>,
@@ -56,6 +68,8 @@ impl Default for MusaParams {
         Self {
             editor_state: EguiState::from_size(gui::ANCHO, gui::ALTO),
             presets,
+            compensaciones: Arc::new(RwLock::new(Vec::new())),
+            calibracion: Arc::new(RwLock::new(0)),
             preset: IntParam::new(
                 "Preset",
                 0,
@@ -70,6 +84,17 @@ impl Default for MusaParams {
                     Err(_) => (indice + 1).to_string(),
                 }
             })),
+            entrada: FloatParam::new(
+                "Entrada",
+                0.0,
+                FloatRange::Linear {
+                    min: 0.0,
+                    max: 40.0,
+                },
+            )
+            .with_unit(" dB")
+            .with_step_size(0.5),
+            gabinete: BoolParam::new("Gabinete", true),
             modo_puerta: modo("Puerta de ruido"),
             modo_overdrive: modo("Overdrive"),
             modo_compresor: modo("Compresor"),

@@ -173,6 +173,8 @@ fn slug_seguro() {
     assert_eq!(slug("Nébula Ñandú / 2!"), "nebula-nandu-2");
     assert_eq!(slug(""), "preset");
     assert_eq!(slug("  ¡¡¡  "), "preset");
+    let largo = slug(&"Nébula ".repeat(60));
+    assert!(largo.len() <= 48 && !largo.ends_with('-'), "{largo}");
 }
 
 #[test]
@@ -230,4 +232,20 @@ fn preset_json_usa_claves_snake_case() {
     let p = preset_de_prueba("x", "2026-11-01T10:00:00Z");
     let json = serde_json::to_value(&p).unwrap();
     assert!(json["pedales"].get("reverb").is_some());
+}
+
+#[test]
+fn pedal_apagado_sin_valores_se_lee() {
+    let config: PedalConfig = serde_json::from_str(r#"{"activo": false}"#).unwrap();
+    assert!(!config.activo);
+    assert!(config.valores.is_empty());
+}
+
+#[test]
+fn esquema_pide_decidir_cada_pedal() {
+    let esquema = esquema_json();
+    let requeridos = esquema["properties"]["pedales"]["required"]
+        .as_array()
+        .unwrap();
+    assert_eq!(requeridos.len(), PEDALES);
 }

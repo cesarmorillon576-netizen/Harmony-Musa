@@ -27,6 +27,7 @@ impl Default for Biquad {
 
 pub enum Forma {
     PasaBajos(f32),
+    PasaAltos(f32),
     EstanteBajo,
     Campana(f32),
     EstanteAlto,
@@ -42,6 +43,11 @@ impl Biquad {
                 let alfa = sen / (2.0 * q);
                 let b1 = 1.0 - cos;
                 (b1 / 2.0, b1, b1 / 2.0, 1.0 + alfa, -2.0 * cos, 1.0 - alfa)
+            }
+            Forma::PasaAltos(q) => {
+                let alfa = sen / (2.0 * q);
+                let b0 = (1.0 + cos) / 2.0;
+                (b0, -(1.0 + cos), b0, 1.0 + alfa, -2.0 * cos, 1.0 - alfa)
             }
             Forma::Campana(q) => {
                 let alfa = sen / (2.0 * q);

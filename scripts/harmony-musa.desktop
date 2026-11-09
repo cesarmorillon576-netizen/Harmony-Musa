@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Musa
+GenericName=Harmony Musa
+Comment=Diseña presets de guitarra con IA local
+Exec=@RAIZ@/scripts/musa
+Icon=@HOME@/.local/share/icons/harmony-musa.svg
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+Keywords=musa;guitarra;presets;harmony;

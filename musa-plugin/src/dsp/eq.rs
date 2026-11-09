@@ -54,9 +54,9 @@ impl Pedal for Eq {
     }
 
     fn aplicar(&mut self, valores: &BTreeMap<String, f32>) {
-        self.graves = valor(valores, "graves_db", 0.0);
-        self.medios = valor(valores, "medios_db", 0.0);
-        self.agudos = valor(valores, "agudos_db", 0.0);
+        self.graves = valor(valores, "graves_db", 0.0).clamp(-12.0, 12.0);
+        self.medios = valor(valores, "medios_db", 0.0).clamp(-12.0, 12.0);
+        self.agudos = valor(valores, "agudos_db", 0.0).clamp(-12.0, 12.0);
     }
 
     fn procesar(&mut self, izq: &mut [f32], der: &mut [f32]) {

@@ -6,6 +6,7 @@ pub mod chorus;
 pub mod compresor;
 pub mod delay;
 pub mod eq;
+pub mod gabinete;
 pub mod overdrive;
 pub mod phaser;
 pub mod puerta;
@@ -62,6 +63,25 @@ pub mod pruebas {
                 estado as f32 / u32::MAX as f32 * 2.0 - 1.0
             })
             .collect()
+    }
+
+    pub fn rasgueos(nivel_db: f32, segundos: f32, fs: f32) -> Vec<f32> {
+        (0..(fs * segundos) as usize)
+            .map(|i| {
+                let t = i as f32 / fs;
+                let decae = (-4.0 * (t % 1.0)).exp() * 10f32.powf(nivel_db / 20.0);
+                decae
+                    * [196.0f32, 246.9, 293.7]
+                        .iter()
+                        .map(|f| (std::f32::consts::TAU * f * t).sin())
+                        .sum::<f32>()
+                    / 3.0
+            })
+            .collect()
+    }
+
+    pub fn rms_db(s: &[f32]) -> f32 {
+        10.0 * (s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32).log10()
     }
 
     pub fn impulso(muestras: usize) -> Vec<f32> {

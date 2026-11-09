@@ -1,0 +1,16 @@
+presets_dir = "~/.local/share/musa/presets"
+
+[ia]
+ollama_url = "http://127.0.0.1:11434"
+ollama_comando = "ollama serve"
+modelo = "qwen3.5:4b-q4_K_M"
+fastsd_dir = "~/Proyectos/fastsdcpu"
+fastsd_comando = "env/bin/python src/app.py --api"
+fastsd_puerto = 8000
+fastsd_modelo = "rupeshs/sdxs-512-0.9-openvino"
+
+[ia.tts]
+modo = "predefinida"
+comando = "~/Proyectos/qwen-tts/env/bin/pocket-tts generate -q --language {idioma} --text {texto} --output-path {salida}"
+comando_clonado = "~/Proyectos/qwen-tts/env/bin/pocket-tts generate -q --language {idioma} --voice {referencia} --text {texto} --output-path {salida}"
+idioma = "spanish"
