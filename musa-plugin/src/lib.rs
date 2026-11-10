@@ -1,5 +1,5 @@
 use std::num::NonZeroU32;
-use std::sync::atomic::{AtomicI32, AtomicU16, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 use std::sync::Arc;
 
 use dsp::Cadena;
@@ -19,7 +19,6 @@ use params::MusaParams;
 pub struct Estado {
     pub frecuencia: AtomicF32,
     pub vigente: AtomicI32,
-    pub encendidos: AtomicU16,
     pub recargas: AtomicU32,
     pub ediciones: AtomicU32,
 }
@@ -29,16 +28,9 @@ impl Default for Estado {
         Self {
             frecuencia: AtomicF32::new(0.0),
             vigente: AtomicI32::new(-1),
-            encendidos: AtomicU16::new(0),
             recargas: AtomicU32::new(0),
             ediciones: AtomicU32::new(0),
         }
-    }
-}
-
-impl Estado {
-    pub fn pedal_encendido(&self, posicion: usize) -> bool {
-        self.encendidos.load(Ordering::Relaxed) & (1 << posicion) != 0
     }
 }
 
@@ -187,13 +179,6 @@ impl Plugin for Musa {
         }
         let vigente = self.aplicador.vigente().map_or(-1, |v| v as i32);
         self.estado.vigente.store(vigente, Ordering::Relaxed);
-        let bits = self
-            .aplicador
-            .efectivo()
-            .iter()
-            .enumerate()
-            .fold(0u16, |b, (i, &e)| b | (u16::from(e) << i));
-        self.estado.encendidos.store(bits, Ordering::Relaxed);
 
         let canales = buffer.as_slice();
         let (izq, resto) = canales.split_at_mut(1);

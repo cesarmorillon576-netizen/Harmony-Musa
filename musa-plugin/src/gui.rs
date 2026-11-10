@@ -540,11 +540,12 @@ fn chip(ui: &mut Ui, texto: &str, elegido: bool) -> bool {
 
 fn pedalera(
     ui: &mut Ui,
+    activo: Option<&Preset>,
     params: &MusaParams,
-    estado: &Estado,
     gui: &mut EstadoGui,
     setter: &ParamSetter,
 ) {
+    let prendidos = crate::presets::encendidos(activo, params.modos());
     let separacion = 9.0;
     let ancho = (ui.available_width() - (PEDALES - 1) as f32 * separacion) / PEDALES as f32;
     ui.horizontal(|ui| {
@@ -559,7 +560,7 @@ fn pedalera(
                     Some(*id)
                 };
             }
-            let encendido = estado.pedal_encendido(k);
+            let encendido = prendidos[k];
             let elegido = gui.editando == Some(*id);
             let pintor = ui.painter();
             let relleno = match (encendido, respuesta.hovered()) {
@@ -691,6 +692,7 @@ fn guardar(
     else {
         return;
     };
+    let prendidos = crate::presets::encendidos(Some(&preset), params.modos());
     for (k, id) in ORDEN_CADENA.iter().enumerate() {
         preset
             .pedales
@@ -699,7 +701,7 @@ fn guardar(
                 activo: false,
                 valores: BTreeMap::new(),
             })
-            .activo = estado.pedal_encendido(k);
+            .activo = prendidos[k];
     }
     musa_catalogo::validar(&mut preset.pedales);
     let carpeta = gui.carpeta(&preset);
@@ -1056,7 +1058,7 @@ fn vista(
         Pos2::new(marco.left(), y_cadena),
         marco.right_bottom(),
     )));
-    pedalera(&mut hijo, params, estado, gui, setter);
+    pedalera(&mut hijo, activo, params, gui, setter);
 }
 
 pub fn crear(params: Arc<MusaParams>, estado: Arc<Estado>) -> Option<Box<dyn Editor>> {

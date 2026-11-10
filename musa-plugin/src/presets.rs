@@ -113,6 +113,16 @@ fn posicion(id: PedalId) -> usize {
         .expect("todo PedalId está en ORDEN_CADENA")
 }
 
+pub fn encendidos(preset: Option<&Preset>, modos: [Modo; PEDALES]) -> [bool; PEDALES] {
+    std::array::from_fn(|k| match modos[k] {
+        Modo::SegunPreset => preset
+            .and_then(|p| p.pedales.get(&ORDEN_CADENA[k]))
+            .is_some_and(|c| c.activo),
+        Modo::Encendido => true,
+        Modo::Apagado => false,
+    })
+}
+
 pub struct Aplicador {
     vigente: Option<usize>,
     modos: [Modo; PEDALES],
@@ -171,20 +181,13 @@ impl Aplicador {
                 }
             }
         }
+        let estado = encendidos(nuevo.map(|i| &presets[i]), modos);
         for (k, id) in ORDEN_CADENA.iter().enumerate() {
-            let del_preset = nuevo
-                .and_then(|i| presets[i].pedales.get(id))
-                .is_some_and(|c| c.activo);
-            let encendido = match modos[k] {
-                Modo::SegunPreset => del_preset,
-                Modo::Encendido => true,
-                Modo::Apagado => false,
-            };
-            if self.sucio || encendido != self.efectivo[k] {
-                cadena.encender(*id, encendido);
+            if self.sucio || estado[k] != self.efectivo[k] {
+                cadena.encender(*id, estado[k]);
             }
-            self.efectivo[k] = encendido;
         }
+        self.efectivo = estado;
         self.vigente = nuevo;
         self.modos = modos;
         self.sucio = false;
@@ -366,6 +369,21 @@ mod tests {
         modos[posicion(PedalId::Reverb)] = Modo::Apagado;
         aplicador.actualizar(&mut cadena, &presets, &[], 0, modos);
         assert!(!aplicador.efectivo()[posicion(PedalId::Reverb)]);
+    }
+
+    #[test]
+    fn encendidos_no_necesitan_que_corra_el_audio() {
+        let p = preset("a", "2026-11-01T00:00:00Z", &[(PedalId::Delay, 0.4)]);
+        let segun = encendidos(Some(&p), SEGUN);
+        assert!(segun[posicion(PedalId::Delay)]);
+        assert!(!segun[posicion(PedalId::Reverb)]);
+        let mut modos = SEGUN;
+        modos[posicion(PedalId::Delay)] = Modo::Apagado;
+        modos[posicion(PedalId::Chorus)] = Modo::Encendido;
+        let forzados = encendidos(Some(&p), modos);
+        assert!(!forzados[posicion(PedalId::Delay)]);
+        assert!(forzados[posicion(PedalId::Chorus)]);
+        assert_eq!(encendidos(None, SEGUN), [false; PEDALES]);
     }
 
     #[test]
