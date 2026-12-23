@@ -8,7 +8,7 @@ fn main() -> eframe::Result {
     let (cfg, aviso_config) = config::AppConfig::cargar();
     let opciones = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("Harmony Musa")
+            .with_title("Oráculo")
             .with_app_id("harmony-musa")
             .with_inner_size([980.0, 760.0])
             .with_min_inner_size([760.0, 580.0]),

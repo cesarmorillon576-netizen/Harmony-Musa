@@ -1,0 +1,87 @@
+{
+  "version": 1,
+  "id": "a4a465a7-6fef-4a3c-93d2-71a80a48c0fe",
+  "nombre": "Aurora",
+  "descripcion": "Guitarra limpia, amplia y ambiental: chorus lento, ecos que se abren en estéreo y una reverb grande pero definida.",
+  "peticion_original": "Un preset espacial para guitarra limpia, como una aurora flotando en el cielo: ancho, suave y con ecos largos, pero que conserve claridad para arpegios.",
+  "creado": "2026-11-24T12:00:00Z",
+  "pedales": {
+    "puerta": {
+      "activo": true,
+      "valores": {
+        "umbral_db": -65.0,
+        "release_ms": 180.0,
+        "antisiseo": 0.5
+      }
+    },
+    "overdrive": {
+      "activo": false,
+      "valores": {
+        "ganancia_db": 8.0,
+        "tono": 0.55,
+        "mezcla": 0.3,
+        "modo": 0.0
+      }
+    },
+    "compresor": {
+      "activo": true,
+      "valores": {
+        "umbral_db": -26.0,
+        "ratio": 2.5,
+        "ataque_ms": 18.0,
+        "release_ms": 180.0,
+        "ganancia_db": 3.0
+      }
+    },
+    "eq": {
+      "activo": true,
+      "valores": {
+        "graves_db": 1.0,
+        "medios_db": -1.0,
+        "agudos_db": 1.5
+      }
+    },
+    "chorus": {
+      "activo": true,
+      "valores": {
+        "velocidad_hz": 0.35,
+        "profundidad": 0.38,
+        "mezcla": 0.32
+      }
+    },
+    "phaser": {
+      "activo": false,
+      "valores": {
+        "velocidad_hz": 0.3,
+        "profundidad": 0.5,
+        "realimentacion": 0.25,
+        "mezcla": 0.25
+      }
+    },
+    "tremolo": {
+      "activo": false,
+      "valores": {
+        "velocidad_hz": 4.0,
+        "profundidad": 0.35,
+        "forma": 0.0
+      }
+    },
+    "delay": {
+      "activo": true,
+      "valores": {
+        "tiempo_ms": 620.0,
+        "realimentacion": 0.42,
+        "mezcla": 0.28,
+        "ping_pong": 1.0
+      }
+    },
+    "reverb": {
+      "activo": true,
+      "valores": {
+        "tamano": 0.82,
+        "amortiguacion": 0.48,
+        "mezcla": 0.32
+      }
+    }
+  }
+}

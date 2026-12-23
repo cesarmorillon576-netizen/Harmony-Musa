@@ -140,6 +140,7 @@ pub fn generar_preset(
         peticion_original: peticion.to_string(),
         creado: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         pedales: ia.pedales,
+        gabinete: Default::default(),
     };
     let carpeta =
         crear_carpeta_libre(dir, &preset.nombre).map_err(|e| fallar(avisar, e.to_string()))?;

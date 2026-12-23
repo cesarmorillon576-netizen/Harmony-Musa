@@ -24,6 +24,7 @@ fn preset_de_prueba(nombre: &str, creado: &str) -> Preset {
         peticion_original: "algo".to_string(),
         creado: creado.to_string(),
         pedales,
+        gabinete: Default::default(),
     }
 }
 
@@ -207,7 +208,8 @@ fn listar_dir_inexistente_es_vacio() {
 fn escritura_atomica_roundtrip() {
     let dir = tempfile::tempdir().unwrap();
     let destino = dir.path().join("nebula");
-    let p = preset_de_prueba("Nébula", "2026-11-01T10:00:00Z");
+    let mut p = preset_de_prueba("Nébula", "2026-11-01T10:00:00Z");
+    preparar_preset(&mut p);
     escribir_preset_atomico(&destino, &p).unwrap();
 
     assert_eq!(leer_preset(&destino.join("preset.json")).unwrap(), p);
@@ -248,4 +250,110 @@ fn esquema_pide_decidir_cada_pedal() {
         .as_array()
         .unwrap();
     assert_eq!(requeridos.len(), PEDALES);
+}
+
+#[test]
+fn el_nombre_libre_agrega_numero_si_ya_existe() {
+    let uno = preset_nuevo("Mi sonido".into(), "a".into(), "2026-12-13".into());
+    assert_eq!(nombre_libre("Mi sonido", &[]), "Mi sonido");
+    assert_eq!(nombre_libre("Mi sonido", &[uno.clone()]), "Mi sonido 2");
+    let dos = preset_nuevo("Mi sonido 2".into(), "b".into(), "2026-12-13".into());
+    assert_eq!(nombre_libre("Mi sonido", &[uno, dos]), "Mi sonido 3");
+    let mayusculas = preset_nuevo("MI SONIDO".into(), "c".into(), "2026-12-13".into());
+    assert_eq!(nombre_libre("Mi sonido", &[mayusculas]), "Mi sonido 2");
+}
+
+#[test]
+fn un_preset_nuevo_solo_trae_la_puerta_encendida() {
+    let p = preset_nuevo("Mi sonido".into(), "id".into(), "2026-12-13T10:00:00".into());
+    assert!(es_hecho_a_mano(&p));
+    assert_eq!(p.descripcion, "Hecho a mano");
+    assert_eq!(p.version, VERSION_PRESET);
+    for spec in catalogo() {
+        let pedal = &p.pedales[&spec.id];
+        assert_eq!(pedal.activo, spec.id == PedalId::Puerta);
+        for param in spec.params {
+            assert_eq!(pedal.valores[param.clave], param.defecto);
+        }
+    }
+    let texto = serde_json::to_string(&p).unwrap();
+    assert_eq!(serde_json::from_str::<Preset>(&texto).unwrap(), p);
+}
+
+#[test]
+fn intervalos_con_nombre_musical() {
+    let p = spec(PedalId::Octavador).params.iter().find(|p| p.clave == "intervalo_1").unwrap();
+    assert_eq!(formatear_valor(p, -12.0), "-12 octava");
+    assert_eq!(formatear_valor(p, 7.0), "+7 quinta");
+    assert_eq!(formatear_valor(p, -5.0), "-5 cuarta");
+    assert_eq!(formatear_valor(p, 0.0), "0 unísono");
+    assert_eq!(formatear_valor(p, 2.0), "+2");
+    assert_eq!(formatear_valor(p, 24.0), "+24 2 octavas");
+    assert_eq!(formatear_valor(p, 6.6), "+7 quinta");
+}
+
+fn preset_con_modo(version: u32, modo: f32) -> Preset {
+    let mut preset = preset_de_prueba("metal", "2026-01-01");
+    preset.version = version;
+    preset.pedales.insert(
+        PedalId::Overdrive,
+        PedalConfig { activo: true, valores: BTreeMap::from([("modo".to_string(), modo)]) },
+    );
+    preset
+}
+
+#[test]
+fn migrar_metal_viejo() {
+    let mut preset = preset_con_modo(1, 2.0);
+    preparar_preset(&mut preset);
+    assert_eq!(preset.pedales[&PedalId::Overdrive].valores["modo"], 5.0);
+    assert_eq!(preset.version, VERSION_PRESET);
+    assert_eq!(VERSION_PRESET, 2);
+}
+
+#[test]
+fn migrar_no_toca_presets_nuevos() {
+    let mut preset = preset_con_modo(2, 2.0);
+    preparar_preset(&mut preset);
+    assert_eq!(preset.pedales[&PedalId::Overdrive].valores["modo"], 2.0);
+    let mut viejo = preset_con_modo(1, 1.0);
+    preparar_preset(&mut viejo);
+    preparar_preset(&mut viejo);
+    assert_eq!(viejo.pedales[&PedalId::Overdrive].valores["modo"], 1.0);
+}
+
+#[test]
+fn opciones_por_pedal() {
+    assert_eq!(opciones(PedalId::Octavador, "tipo"), &["Mono", "Poli"]);
+    assert_eq!(opciones(PedalId::Delay, "tipo"), &["Digital", "Cinta", "Reversa", "Modulado"]);
+    assert_eq!(opciones(PedalId::Reverb, "tipo"), &["Sala", "Placa", "Resorte", "Shimmer", "Modulada"]);
+    assert_eq!(
+        opciones(PedalId::Overdrive, "modo"),
+        &["Boost", "Overdrive", "Crunch", "Distorsión", "Fuzz", "Metal"]
+    );
+}
+
+#[test]
+fn brillo_solo_en_shimmer() {
+    let brillo = spec(PedalId::Reverb).params.iter().find(|p| p.clave == "brillo").unwrap();
+    let mezcla = spec(PedalId::Reverb).params.iter().find(|p| p.clave == "mezcla").unwrap();
+    assert!(aplica(brillo, 3.0));
+    assert!(!aplica(brillo, 0.0));
+    assert!(aplica(mezcla, 0.0));
+    let valores = BTreeMap::from([("tipo".to_string(), 3.0)]);
+    assert_eq!(tipo_actual(PedalId::Reverb, &valores), 3.0);
+    assert_eq!(tipo_actual(PedalId::Overdrive, &BTreeMap::from([("modo".to_string(), 4.0)])), 4.0);
+    assert_eq!(tipo_actual(PedalId::Chorus, &BTreeMap::new()), 0.0);
+}
+
+#[test]
+fn el_gabinete_viaja_con_el_preset() {
+    let viejo: Preset = serde_json::from_str(&serde_json::to_string(&preset_de_prueba("x", "2026")).unwrap().replace(",\"gabinete\":\"guitarra\"", "")).unwrap();
+    assert_eq!(viejo.gabinete, Gabinete::Guitarra);
+    let mut bajo = preset_de_prueba("y", "2026");
+    bajo.gabinete = Gabinete::Bajo;
+    assert!(serde_json::to_string(&bajo).unwrap().contains("\"gabinete\":\"bajo\""));
+    assert_eq!(Gabinete::Guitarra.siguiente(), Gabinete::Bajo);
+    assert_eq!(Gabinete::Bajo.siguiente(), Gabinete::Apagado);
+    assert_eq!(Gabinete::Apagado.siguiente(), Gabinete::Guitarra);
 }

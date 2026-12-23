@@ -1,0 +1,47 @@
+# Teatro y ánfora: rediseño de la ventana
+
+Referencia visual y de movimiento: `2026-12-23-teatro-y-anfora/musa-final.html`. Lo que se ve ahí manda sobre este texto.
+
+## Intención
+
+La ventana es el programa de una obra: banda granate con el preset, un teatro que mide el volumen y un ánfora por la que baja la señal. Poco texto. Todo lo que se mueve responde al sonido real de la guitarra.
+
+## Composición
+
+- **Arriba:** lira, MUSA, ganancia de entrada con púa, y los íconos de afinador, nuevo y recargar con su nombre al pasar el mouse.
+- **Banda:** ícono y nombre del preset, gabinete (guitarra, bajo, off) y Guardar, que solo aparece con cambios pendientes.
+- **Tres zonas:** lista de presets, ánfora con los 11 pedales, y perillas del pedal elegido con su interruptor.
+- El primer clic en una franja la elige. El segundo la prende o la apaga.
+- El afinador ocupa la zona de las perillas.
+- Entrada y salida de audio se eligen desde un ícono en la barra de arriba, solo en Musa sin DAW.
+- El nombre del preset se edita con clic sobre él.
+- Desaparecen los botones auto, on y off. El interruptor cambia el preset vigente. Los parámetros de modo siguen existiendo para automatizar desde un DAW.
+- La ventana sigue cualquier tamaño, con mínimo de 840 por 600, y crece en proporción en pantallas grandes.
+
+## Movimiento con la señal real
+
+Cada pedal publica un pulso por bloque de audio, sin asignar memoria ni bloquear. La ventana lo lee y lo suaviza.
+
+| Figura | Qué la mueve |
+|---|---|
+| Puerta | cuánto está abierta |
+| Octavador | nivel y tono de la nota que sigue |
+| Overdrive | cuánto está saturando |
+| Compresor | cuánto está apretando |
+| EQ | energía de graves, medios y agudos |
+| Chorus, Flanger, Phaser | la fase real de su barrido |
+| Trémolo | el volumen de ese instante |
+| Delay | cada eco cuando suena |
+| Reverb | el nivel de la cola |
+
+- Un detector de ataques lanza la ola que baja por el ánfora y se abre por las gradas. El ritmo sale de lo que se toca.
+- Las gradas muestran el volumen de entrada, con la marca del pico.
+- Tras unos segundos de silencio aparece la lira en el escenario.
+- Un pedal apagado queda quieto.
+- En silencio la ventana dibuja menos cuadros por segundo.
+
+## Límites
+
+- El sonido no cambia: las huellas de las pruebas siguen iguales.
+- El costo extra en el hilo de audio es menor a 1 % de un núcleo.
+- La versión oscura queda para después.

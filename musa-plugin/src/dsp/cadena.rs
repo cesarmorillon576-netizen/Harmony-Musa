@@ -2,11 +2,15 @@ use std::collections::BTreeMap;
 
 use musa_catalogo::{PedalId, ORDEN_CADENA};
 
+use crate::afinador::Escucha;
+
 use super::chorus::Chorus;
 use super::compresor::Compresor;
 use super::delay::Delay;
 use super::eq::Eq;
+use super::flanger::Flanger;
 use super::gabinete::Gabinete;
+use super::octavador::Octavador;
 use super::overdrive::Overdrive;
 use super::phaser::Phaser;
 use super::puerta::Puerta;
@@ -15,7 +19,13 @@ use super::tremolo::Tremolo;
 use super::{PasaTodo, Pedal, Rampa};
 
 const FUNDIDO_MS: f32 = 20.0;
-const INICIO_LIMITE: f32 = 0.9;
+const MEMORIA_LADO_S: f32 = 0.3;
+const ENERGIA_MINIMA_LADO: f32 = 1e-7;
+const ENTRA_LADO: f32 = 10.0;
+const SALE_LADO: f32 = 4.0;
+const TECHO: f32 = 0.95;
+const SOSTEN_LIMITE_MS: f32 = 25.0;
+const RELEASE_LIMITE_MS: f32 = 150.0;
 
 struct Eslabon {
     pedal: Box<dyn Pedal>,
@@ -67,10 +77,15 @@ impl Eslabon {
 pub struct Cadena {
     eslabones: Vec<Eslabon>,
     gabinete: Eslabon,
+    tipos_gabinete: [BTreeMap<String, f32>; 2],
+    gabinete_bajo: bool,
     seco_izq: Vec<f32>,
     seco_der: Vec<f32>,
     ganancia_entrada: Rampa,
     compensacion: Compensacion,
+    limitador: Limitador,
+    lado: Lado,
+    volumen: Rampa,
 }
 
 const BAJADA_MS: f32 = 5.0;
@@ -111,13 +126,98 @@ impl Compensacion {
     }
 }
 
-fn limitar(x: f32) -> f32 {
-    let magnitud = x.abs();
-    if magnitud <= INICIO_LIMITE {
-        return x;
+struct Lado {
+    fs: f32,
+    energias: [f32; 2],
+    unico: Option<usize>,
+    pesos: [Rampa; 2],
+}
+
+impl Lado {
+    fn nuevo() -> Self {
+        Self {
+            fs: 48_000.0,
+            energias: [0.0; 2],
+            unico: None,
+            pesos: [0.5, 0.5].map(|peso| {
+                let mut rampa = Rampa::nueva(100.0);
+                rampa.fijar(peso);
+                rampa
+            }),
+        }
     }
-    let margen = 1.0 - INICIO_LIMITE;
-    x.signum() * (INICIO_LIMITE + margen * ((magnitud - INICIO_LIMITE) / margen).tanh())
+
+    fn preparar(&mut self, fs: f32) {
+        self.fs = fs;
+        self.pesos.iter_mut().for_each(|p| p.preparar(fs));
+    }
+
+    fn escuchar(&mut self, izq: &[f32], der: &[f32]) {
+        let n = izq.len().max(1) as f32;
+        let coef = (-n / (MEMORIA_LADO_S * self.fs)).exp();
+        for (energia, canal) in self.energias.iter_mut().zip([izq, der]) {
+            let actual = canal.iter().map(|x| x * x).sum::<f32>() / n;
+            *energia = actual + coef * (*energia - actual);
+        }
+        let fuerte = usize::from(self.energias[1] > self.energias[0]);
+        let (mayor, menor) = (self.energias[fuerte], self.energias[1 - fuerte]);
+        if mayor < ENERGIA_MINIMA_LADO {
+            return;
+        }
+        if mayor > ENTRA_LADO * menor {
+            self.unico = Some(fuerte);
+        } else if mayor < SALE_LADO * menor {
+            self.unico = None;
+        }
+        for (canal, peso) in self.pesos.iter_mut().enumerate() {
+            peso.objetivo(match self.unico {
+                None => 0.5,
+                Some(u) if u == canal => 1.0,
+                Some(_) => 0.0,
+            });
+        }
+    }
+}
+
+struct Limitador {
+    ganancia: f32,
+    sosten: usize,
+    sosten_total: usize,
+    coef: f32,
+}
+
+impl Limitador {
+    fn nuevo() -> Self {
+        Self {
+            ganancia: 1.0,
+            sosten: 0,
+            sosten_total: 0,
+            coef: 1.0,
+        }
+    }
+
+    fn preparar(&mut self, fs: f32) {
+        self.sosten_total = (SOSTEN_LIMITE_MS / 1000.0 * fs) as usize;
+        self.coef = 1.0 - (-1.0 / (RELEASE_LIMITE_MS / 1000.0 * fs)).exp();
+        self.ganancia = 1.0;
+    }
+
+    fn siguiente(&mut self, pico: f32) -> f32 {
+        let necesaria = TECHO / pico.max(TECHO);
+        if necesaria <= self.ganancia {
+            self.ganancia = necesaria;
+            self.sosten = self.sosten_total;
+        } else if self.sosten > 0 {
+            self.sosten -= 1;
+        } else {
+            self.ganancia += (1.0 - self.ganancia) * self.coef;
+            if self.ganancia > 0.9999 {
+                self.ganancia = 1.0;
+            }
+            self.ganancia = self.ganancia.min(necesaria);
+        }
+        self.ganancia
+    }
 }
 
 fn posicion(id: PedalId) -> usize {
@@ -135,10 +235,15 @@ impl Cadena {
                 .map(|_| Eslabon::nuevo(Box::new(PasaTodo)))
                 .collect(),
             gabinete: Eslabon::nuevo(Box::new(Gabinete::default())),
+            tipos_gabinete: [0.0, 1.0].map(|t| BTreeMap::from([("tipo".to_string(), t)])),
+            gabinete_bajo: false,
             seco_izq: Vec::new(),
             seco_der: Vec::new(),
             ganancia_entrada: Self::rampa_unitaria(),
             compensacion: Compensacion::nueva(),
+            limitador: Limitador::nuevo(),
+            lado: Lado::nuevo(),
+            volumen: Self::rampa_unitaria(),
         }
     }
 
@@ -151,10 +256,12 @@ impl Cadena {
     pub fn completa() -> Self {
         let mut cadena = Self::nueva();
         cadena.poner(PedalId::Puerta, Box::new(Puerta::default()));
+        cadena.poner(PedalId::Octavador, Box::new(Octavador::default()));
         cadena.poner(PedalId::Overdrive, Box::new(Overdrive::default()));
         cadena.poner(PedalId::Compresor, Box::new(Compresor::default()));
         cadena.poner(PedalId::Eq, Box::new(Eq::default()));
         cadena.poner(PedalId::Chorus, Box::new(Chorus::default()));
+        cadena.poner(PedalId::Flanger, Box::new(Flanger::default()));
         cadena.poner(PedalId::Phaser, Box::new(Phaser::default()));
         cadena.poner(PedalId::Tremolo, Box::new(Tremolo::default()));
         cadena.poner(PedalId::Delay, Box::new(Delay::default()));
@@ -174,6 +281,9 @@ impl Cadena {
         self.ganancia_entrada.preparar(frecuencia);
         self.ganancia_entrada.saltar();
         self.compensacion.preparar(frecuencia);
+        self.limitador.preparar(frecuencia);
+        self.lado.preparar(frecuencia);
+        self.volumen.preparar(frecuencia);
         for eslabon in self.eslabones.iter_mut().chain([&mut self.gabinete]) {
             eslabon.pedal.preparar(frecuencia, max_bloque);
             eslabon.mezcla.preparar(frecuencia);
@@ -184,8 +294,19 @@ impl Cadena {
         self.gabinete.encender(encendido);
     }
 
+    pub fn fijar_tipo_gabinete(&mut self, bajo: bool) {
+        if bajo != self.gabinete_bajo {
+            self.gabinete_bajo = bajo;
+            self.gabinete.pedal.aplicar(&self.tipos_gabinete[usize::from(bajo)]);
+        }
+    }
+
     pub fn fijar_compensacion_db(&mut self, db: f32) {
         self.compensacion.objetivo_db = db;
+    }
+
+    pub fn fijar_silencio(&mut self, silencio: bool) {
+        self.volumen.objetivo(if silencio { 0.0 } else { 1.0 });
     }
 
     pub fn fijar_entrada_db(&mut self, db: f32) {
@@ -212,26 +333,39 @@ impl Cadena {
     }
 
     pub fn procesar(&mut self, izq: &mut [f32], der: &mut [f32]) {
+        self.procesar_con(izq, der, None);
+    }
+
+    pub fn procesar_con(&mut self, izq: &mut [f32], der: &mut [f32], escucha: Option<&Escucha>) {
         let n = izq.len().min(der.len());
         for inicio in (0..n).step_by(self.seco_izq.len().max(1)) {
             let fin = (inicio + self.seco_izq.len().max(1)).min(n);
-            self.procesar_bloque(&mut izq[inicio..fin], &mut der[inicio..fin]);
+            self.procesar_bloque(&mut izq[inicio..fin], &mut der[inicio..fin], escucha);
         }
     }
 
     fn salida(&mut self, izq: &mut [f32], der: &mut [f32]) {
         for (l, r) in izq.iter_mut().zip(der.iter_mut()) {
             let g = self.compensacion.siguiente();
-            *l = limitar(*l * g);
-            *r = limitar(*r * g);
+            let (x, y) = (*l * g, *r * g);
+            let limite = self.limitador.siguiente(x.abs().max(y.abs()));
+            let volumen = self.volumen.siguiente();
+            *l = x * limite * volumen;
+            *r = y * limite * volumen;
         }
     }
 
-    fn procesar_bloque(&mut self, izq: &mut [f32], der: &mut [f32]) {
+    fn procesar_bloque(&mut self, izq: &mut [f32], der: &mut [f32], escucha: Option<&Escucha>) {
         let n = izq.len();
+        self.lado.escuchar(izq, der);
         for i in 0..n {
             let g = self.ganancia_entrada.siguiente();
-            let mono = 0.5 * (izq[i] + der[i]) * g;
+            let [peso_izq, peso_der] = &mut self.lado.pesos;
+            let limpia = izq[i] * peso_izq.siguiente() + der[i] * peso_der.siguiente();
+            if let Some(e) = escucha {
+                e.escribir(limpia);
+            }
+            let mono = limpia * g;
             izq[i] = mono;
             der[i] = mono;
         }
@@ -250,7 +384,7 @@ impl Cadena {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dsp::pruebas::{salto_maximo, seno};
+    use crate::dsp::pruebas::{energia, salto_maximo, seno};
 
     const FS: f32 = 48_000.0;
     const BLOQUE: usize = 64;
@@ -338,6 +472,21 @@ mod tests {
     }
 
     #[test]
+    fn el_gabinete_de_bajo_deja_pasar_el_mi_grave() {
+        let medir = |bajo: bool| {
+            let mut cadena = Cadena::completa();
+            cadena.preparar(FS, BLOQUE);
+            cadena.fijar_tipo_gabinete(bajo);
+            cadena.reiniciar();
+            let mut izq = seno(41.2, 0.3, 48_000, FS);
+            let mut der = izq.clone();
+            procesar_por_bloques(&mut cadena, &mut izq, &mut der, |_, _| {});
+            energia(&izq[24_000..])
+        };
+        assert!(medir(true) > 3.0 * medir(false));
+    }
+
+    #[test]
     fn apagar_no_produce_clicks() {
         let original = seno(440.0, 0.5, 96_000, FS);
         let (mut izq, mut der) = (original.clone(), original.clone());
@@ -372,6 +521,29 @@ mod tests {
         }
         let duracion = inicio.elapsed();
         println!("10 s de audio en {duracion:?}");
+        assert!(duracion.as_secs_f32() < 1.5);
+        assert!(izq.iter().all(|x| x.is_finite()));
+    }
+
+    #[test]
+    #[ignore]
+    fn cadena_pesada_rendimiento() {
+        use crate::dsp::pruebas::ruido;
+        let mut cadena = Cadena::completa();
+        cadena.preparar(FS, 512);
+        for id in ORDEN_CADENA {
+            cadena.encender(id, true);
+        }
+        cadena.aplicar(PedalId::Delay, &[("tipo".to_string(), 1.0)].into_iter().collect());
+        cadena.aplicar(PedalId::Reverb, &[("tipo".to_string(), 3.0)].into_iter().collect());
+        let mut izq = ruido(480_000, 1);
+        let mut der = ruido(480_000, 2);
+        let inicio = std::time::Instant::now();
+        for (i, d) in izq.chunks_mut(512).zip(der.chunks_mut(512)) {
+            cadena.procesar(i, d);
+        }
+        let duracion = inicio.elapsed();
+        println!("10 s de audio pesado en {duracion:?}");
         assert!(duracion.as_secs_f32() < 1.5);
         assert!(izq.iter().all(|x| x.is_finite()));
     }
@@ -493,5 +665,63 @@ mod tests {
             golpe_db < 2.0,
             "la primera nota sale {golpe_db} dB más fuerte"
         );
+    }
+
+    #[test]
+    fn el_limite_final_no_ensucia_un_tono_limpio() {
+        for amplitud in [1.4, 2.0, 4.0] {
+            let mut cadena = Cadena::completa();
+            cadena.preparar(FS, 512);
+            cadena.fijar_gabinete(false);
+            let salida = pasar(&mut cadena, &seno(220.0, amplitud, 96_000, FS));
+            assert!(crate::dsp::pruebas::pico(&salida) <= 1.0);
+            let cola = &salida[48_000..];
+            let magnitud = |f: f32| {
+                let (re, im) = cola.iter().enumerate().fold((0.0f64, 0.0f64), |(re, im), (n, x)| {
+                    let w = std::f64::consts::TAU * f64::from(f) * n as f64 / f64::from(FS);
+                    (re + f64::from(*x) * w.cos(), im + f64::from(*x) * w.sin())
+                });
+                re.hypot(im)
+            };
+            let armonicos = (2..=7).map(|k| magnitud(220.0 * k as f32).powi(2)).sum::<f64>().sqrt();
+            let thd = 100.0 * armonicos / magnitud(220.0);
+            assert!(thd < 1.0, "amplitud {amplitud}: distorsión {thd:.2} %");
+        }
+    }
+
+    #[test]
+    fn un_cable_mono_no_pierde_volumen() {
+        let guitarra = seno(220.0, 0.2, 96_000, FS);
+        let reflejo: Vec<f32> = guitarra.iter().map(|x| 0.18 * x).collect();
+        let medir = |izq: &[f32], der: &[f32]| {
+            let mut cadena = Cadena::completa();
+            cadena.preparar(FS, 512);
+            let (mut l, mut r) = (izq.to_vec(), der.to_vec());
+            for (a, b) in l.chunks_mut(256).zip(r.chunks_mut(256)) {
+                cadena.procesar(a, b);
+            }
+            (rms_db(&l[48_000..]), salto_maximo(&l))
+        };
+        let (parejo, salto) = medir(&guitarra, &guitarra);
+        for (izq, der) in [(&reflejo, &guitarra), (&guitarra, &reflejo)] {
+            let (nivel, brinco) = medir(izq, der);
+            assert!((nivel - parejo).abs() < 0.1, "{nivel} dB contra {parejo} dB");
+            assert!(brinco < 1.1 * salto);
+        }
+    }
+
+    #[test]
+    fn afinar_en_silencio_calla_pero_escucha() {
+        let escucha = Escucha::default();
+        let mut cadena = Cadena::completa();
+        cadena.preparar(FS, 512);
+        cadena.fijar_silencio(true);
+        let (mut izq, mut der) = (seno(110.0, 0.1, 48_000, FS), seno(110.0, 0.1, 48_000, FS));
+        for (a, b) in izq.chunks_mut(256).zip(der.chunks_mut(256)) {
+            cadena.procesar_con(a, b, Some(&escucha));
+        }
+        assert!(izq[4_800..].iter().all(|x| *x == 0.0));
+        let hz = crate::afinador::detectar(&escucha.ultimas(FS), FS).unwrap();
+        assert!((hz - 110.0).abs() < 0.1, "{hz}");
     }
 }

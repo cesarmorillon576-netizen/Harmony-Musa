@@ -42,8 +42,11 @@ impl Rampa {
 
     pub fn siguiente(&mut self) -> f32 {
         if self.paso != 0.0 {
+            let anterior = self.actual;
             self.actual += self.paso;
-            let llego = if self.paso > 0.0 {
+            let llego = if self.actual == anterior {
+                true
+            } else if self.paso > 0.0 {
                 self.actual >= self.destino
             } else {
                 self.actual <= self.destino
@@ -95,5 +98,18 @@ mod tests {
             anterior = v;
         }
         assert_eq!(anterior, 0.0);
+    }
+
+    #[test]
+    fn llega_aunque_el_paso_sea_diminuto() {
+        let mut rampa = Rampa::nueva(150.0);
+        rampa.preparar(48_000.0);
+        rampa.fijar(350.0);
+        rampa.objetivo(350.01);
+        for _ in 0..10_000 {
+            rampa.siguiente();
+        }
+        assert!(rampa.estable());
+        assert_eq!(rampa.actual(), 350.01);
     }
 }

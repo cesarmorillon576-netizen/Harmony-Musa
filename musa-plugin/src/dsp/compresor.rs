@@ -167,4 +167,29 @@ mod tests {
         let pico_db = 20.0 * pico(&izq[2400..]).log10();
         assert!(pico_db <= -10.0, "pico de {pico_db} dB");
     }
+
+    fn magnitud(senal: &[f32], frecuencia: f32) -> f32 {
+        let w = std::f32::consts::TAU * frecuencia / 48_000.0;
+        let (re, im) = senal.iter().enumerate().fold((0.0f32, 0.0f32), |(re, im), (n, x)| {
+            (re + x * (w * n as f32).cos(), im - x * (w * n as f32).sin())
+        });
+        (re * re + im * im).sqrt()
+    }
+
+    #[test]
+    fn comprimir_no_distorsiona() {
+        for (frecuencia, nivel_db) in [(82.4, -6.0), (110.0, -12.0), (196.0, -6.0), (440.0, -18.0)] {
+            let mut pedal = Compresor::default();
+            listo(&mut pedal, 48_000.0, &[("umbral_db", -26.0), ("ratio", 5.0), ("ataque_ms", 10.0), ("release_ms", 180.0), ("ganancia_db", 6.0)]);
+            let entrada = seno(frecuencia, 10f32.powf(nivel_db / 20.0), 96_000, 48_000.0);
+            let (mut izq, mut der) = (entrada.clone(), entrada);
+            procesar(&mut pedal, &mut izq, &mut der, 64);
+            let cola = &izq[48_000..];
+            let base = magnitud(cola, frecuencia);
+            let armonicos: f32 = (2..=6).map(|k| magnitud(cola, frecuencia * k as f32).powi(2)).sum::<f32>().sqrt();
+            let thd = 100.0 * armonicos / base;
+            assert!(thd < 1.0, "{frecuencia} Hz a {nivel_db} dB: distorsión {thd:.2} %");
+        }
+    }
 }
+

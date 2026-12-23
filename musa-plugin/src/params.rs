@@ -37,11 +37,11 @@ pub struct MusaParams {
     #[id = "entrada"]
     pub entrada: FloatParam,
 
-    #[id = "gabinete"]
-    pub gabinete: BoolParam,
 
     #[id = "modo_puerta"]
     pub modo_puerta: EnumParam<Modo>,
+    #[id = "modo_octavador"]
+    pub modo_octavador: EnumParam<Modo>,
     #[id = "modo_overdrive"]
     pub modo_overdrive: EnumParam<Modo>,
     #[id = "modo_compresor"]
@@ -50,6 +50,8 @@ pub struct MusaParams {
     pub modo_eq: EnumParam<Modo>,
     #[id = "modo_chorus"]
     pub modo_chorus: EnumParam<Modo>,
+    #[id = "modo_flanger"]
+    pub modo_flanger: EnumParam<Modo>,
     #[id = "modo_phaser"]
     pub modo_phaser: EnumParam<Modo>,
     #[id = "modo_tremolo"]
@@ -94,12 +96,13 @@ impl Default for MusaParams {
             )
             .with_unit(" dB")
             .with_step_size(0.5),
-            gabinete: BoolParam::new("Gabinete", true),
             modo_puerta: modo("Puerta de ruido"),
+            modo_octavador: modo("Octavador"),
             modo_overdrive: modo("Overdrive"),
             modo_compresor: modo("Compresor"),
             modo_eq: modo("EQ"),
             modo_chorus: modo("Chorus"),
+            modo_flanger: modo("Flanger"),
             modo_phaser: modo("Phaser"),
             modo_tremolo: modo("Trémolo"),
             modo_delay: modo("Delay"),
@@ -112,10 +115,12 @@ impl MusaParams {
     pub fn modo(&self, id: PedalId) -> &EnumParam<Modo> {
         match id {
             PedalId::Puerta => &self.modo_puerta,
+            PedalId::Octavador => &self.modo_octavador,
             PedalId::Overdrive => &self.modo_overdrive,
             PedalId::Compresor => &self.modo_compresor,
             PedalId::Eq => &self.modo_eq,
             PedalId::Chorus => &self.modo_chorus,
+            PedalId::Flanger => &self.modo_flanger,
             PedalId::Phaser => &self.modo_phaser,
             PedalId::Tremolo => &self.modo_tremolo,
             PedalId::Delay => &self.modo_delay,

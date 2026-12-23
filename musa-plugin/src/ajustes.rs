@@ -4,7 +4,7 @@ pub use musa_catalogo::{formatear_valor as formato, opciones};
 fn paso(spec: &ParamSpec) -> f32 {
     if spec.clave.ends_with("_ms") && spec.max <= 100.0 {
         0.5
-    } else if spec.discreto || spec.clave.ends_with("_ms") {
+    } else if spec.discreto || spec.clave.ends_with("_ms") || spec.clave.starts_with("intervalo") {
         1.0
     } else if spec.clave.ends_with("_db") {
         0.5
@@ -53,7 +53,7 @@ mod tests {
         for pedal in catalogo() {
             for p in pedal.params.iter().filter(|p| p.discreto) {
                 let total = (p.max - p.min).round() as usize + 1;
-                assert_eq!(opciones(p.clave).len(), total, "{}", p.clave);
+                assert_eq!(opciones(pedal.id, p.clave).len(), total, "{}", p.clave);
             }
         }
     }
@@ -74,7 +74,10 @@ mod tests {
         assert_eq!(formato(param(PedalId::Delay, "tiempo_ms"), 480.4), "480 ms");
         assert_eq!(formato(param(PedalId::Reverb, "mezcla"), 0.35), "35 %");
         assert_eq!(formato(param(PedalId::Eq, "graves_db"), 3.0), "+3.0 dB");
-        assert_eq!(formato(param(PedalId::Overdrive, "modo"), 2.0), "Metal");
+        assert_eq!(formato(param(PedalId::Overdrive, "modo"), 5.0), "Metal");
+        assert_eq!(formato(param(PedalId::Reverb, "tipo"), 3.0), "Shimmer");
         assert_eq!(formato(param(PedalId::Delay, "ping_pong"), 1.0), "Sí");
+        assert_eq!(formato(param(PedalId::Octavador, "tipo"), 1.0), "Poli");
+        assert_eq!(formato(param(PedalId::Octavador, "intervalo_1"), -12.0), "-12 octava");
     }
 }

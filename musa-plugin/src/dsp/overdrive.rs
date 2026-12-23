@@ -9,6 +9,7 @@ const BOCINA_MAXIMA_HZ: f32 = 7_000.0;
 const Q_BOCINA: f32 = std::f32::consts::FRAC_1_SQRT_2;
 const ASIMETRIA: f32 = 0.12;
 const NIVEL_SALIDA: f32 = 0.35;
+const LIMITE_DURO: f64 = 0.8;
 const SOBREMUESTREO: usize = 2;
 const Q_ANTIALIAS: [f32; 3] = [0.52, 0.71, 1.93];
 
@@ -16,7 +17,10 @@ const Q_ANTIALIAS: [f32; 3] = [0.52, 0.71, 1.93];
 enum Caracter {
     Boost,
     Overdrive,
+    Crunch,
     Distorsion,
+    Fuzz,
+    Metal,
 }
 
 impl Caracter {
@@ -24,7 +28,10 @@ impl Caracter {
         match valor.round() as i32 {
             i32::MIN..=0 => Caracter::Boost,
             1 => Caracter::Overdrive,
-            _ => Caracter::Distorsion,
+            2 => Caracter::Crunch,
+            3 => Caracter::Distorsion,
+            4 => Caracter::Fuzz,
+            _ => Caracter::Metal,
         }
     }
 
@@ -32,7 +39,10 @@ impl Caracter {
         match self {
             Caracter::Boost => 0.0,
             Caracter::Overdrive => 12.0,
-            Caracter::Distorsion => 24.0,
+            Caracter::Crunch => 8.0,
+            Caracter::Distorsion => 18.0,
+            Caracter::Fuzz => 28.0,
+            Caracter::Metal => 24.0,
         }
     }
 
@@ -40,7 +50,10 @@ impl Caracter {
         match self {
             Caracter::Boost => 40.0,
             Caracter::Overdrive => 90.0,
-            Caracter::Distorsion => 160.0,
+            Caracter::Crunch => 70.0,
+            Caracter::Distorsion => 120.0,
+            Caracter::Fuzz => 30.0,
+            Caracter::Metal => 160.0,
         }
     }
 }
@@ -71,6 +84,35 @@ impl TanhSuave {
 }
 
 #[derive(Default, Clone, Copy)]
+struct RecorteDuro {
+    previo: f64,
+}
+
+fn integral_recorte(x: f64) -> f64 {
+    let magnitud = x.abs();
+    if magnitud <= LIMITE_DURO {
+        0.5 * x * x
+    } else {
+        LIMITE_DURO * (magnitud - 0.5 * LIMITE_DURO)
+    }
+}
+
+impl RecorteDuro {
+    fn procesar(&mut self, x: f32) -> f32 {
+        let x = f64::from(x);
+        let anterior = self.previo;
+        self.previo = x;
+        let diferencia = x - anterior;
+        let salida = if diferencia.abs() < 1e-5 {
+            (0.5 * (x + anterior)).clamp(-LIMITE_DURO, LIMITE_DURO)
+        } else {
+            (integral_recorte(x) - integral_recorte(anterior)) / diferencia
+        };
+        salida as f32
+    }
+}
+
+#[derive(Default, Clone, Copy)]
 struct PasaAltos {
     salida: f32,
     previo: f32,
@@ -93,9 +135,19 @@ pub struct Overdrive {
     ganancia: Rampa,
     mezcla: Rampa,
     tono: f32,
+    graves_db: f32,
+    medios_db: f32,
+    nivel: Rampa,
+    graves: [Biquad; 2],
+    medios: [Biquad; 2],
     caracter: Caracter,
+    pedido: Caracter,
+    presencia: Rampa,
+    ganancia_db: f32,
     previo: [PasaAltos; 2],
     posterior: [PasaAltos; 2],
+    sin_dc: [PasaAltos; 2],
+    coef_sin_dc: f32,
     coef_previo: f32,
     coef_posterior: f32,
     empuje_medios: [Biquad; 2],
@@ -104,6 +156,7 @@ pub struct Overdrive {
     subida: [[Biquad; 3]; 2],
     bajada: [[Biquad; 3]; 2],
     etapas: [[TanhSuave; 3]; 2],
+    recorte: [RecorteDuro; 2],
 }
 
 impl Default for Overdrive {
@@ -113,9 +166,19 @@ impl Default for Overdrive {
             ganancia: Rampa::nueva(40.0),
             mezcla: Rampa::nueva(30.0),
             tono: 0.5,
+            graves_db: 0.0,
+            medios_db: 0.0,
+            nivel: Rampa::nueva(30.0),
+            graves: [Biquad::default(); 2],
+            medios: [Biquad::default(); 2],
             caracter: Caracter::Overdrive,
+            pedido: Caracter::Overdrive,
+            presencia: Rampa::nueva(8.0),
+            ganancia_db: 18.0,
             previo: [PasaAltos::default(); 2],
             posterior: [PasaAltos::default(); 2],
+            sin_dc: [PasaAltos::default(); 2],
+            coef_sin_dc: 0.0,
             coef_previo: 0.0,
             coef_posterior: 0.0,
             empuje_medios: [Biquad::default(); 2],
@@ -124,6 +187,7 @@ impl Default for Overdrive {
             subida: [[Biquad::default(); 3]; 2],
             bajada: [[Biquad::default(); 3]; 2],
             etapas: [[TanhSuave::default(); 3]; 2],
+            recorte: [RecorteDuro::default(); 2],
         }
     }
 }
@@ -155,8 +219,15 @@ impl Overdrive {
                 filtro.configurar(Forma::PasaBajos(q), banda, fs, 0.0);
             }
         }
+        for filtro in &mut self.graves {
+            filtro.configurar(Forma::EstanteBajo, 120.0, self.fs, self.graves_db);
+        }
+        for filtro in &mut self.medios {
+            filtro.configurar(Forma::Campana(0.8), 800.0, self.fs, self.medios_db);
+        }
         self.coef_previo = coef_pasa_altos(self.caracter.corte_previo_hz(), fs);
         self.coef_posterior = coef_pasa_altos(120.0, fs);
+        self.coef_sin_dc = coef_pasa_altos(15.0, fs);
     }
 
     fn saturar_sobremuestreado(&mut self, canal: usize, x: f32, ganancia: f32) -> f32 {
@@ -191,7 +262,35 @@ impl Overdrive {
                     .iter_mut()
                     .fold(segunda * NIVEL_SALIDA, |s, f| f.procesar(s))
             }
+            Caracter::Crunch => {
+                let sesgo = 0.6f32;
+                let primera = e1.procesar(ganancia * filtrado + sesgo) - sesgo.tanh();
+                let segunda = e2.procesar(0.8 * primera);
+                let centrado = self.sin_dc[canal].procesar(segunda, self.coef_sin_dc);
+                self.bocina[canal]
+                    .iter_mut()
+                    .fold(centrado * NIVEL_SALIDA, |s, f| f.procesar(s))
+            }
             Caracter::Distorsion => {
+                let primera = e1.procesar(ganancia * filtrado);
+                let dura = self.recorte[canal].procesar(3.0 * primera);
+                let segunda = e2.procesar(2.0 * dura);
+                let empujado = self.empuje_medios[canal].procesar(segunda);
+                self.bocina[canal]
+                    .iter_mut()
+                    .fold(empujado * NIVEL_SALIDA * 0.6, |s, f| f.procesar(s))
+            }
+            Caracter::Fuzz => {
+                let sesgo = 0.3f32;
+                let primera = e1.procesar(ganancia * filtrado + sesgo) - sesgo.tanh();
+                let segunda = e2.procesar(6.0 * primera);
+                let tercera = e3.procesar(6.0 * segunda);
+                let hueco = self.recorte_medios[canal].procesar(tercera);
+                self.bocina[canal]
+                    .iter_mut()
+                    .fold(hueco * NIVEL_SALIDA * 0.8, |s, f| f.procesar(s))
+            }
+            Caracter::Metal => {
                 let empujado = self.empuje_medios[canal].procesar(filtrado);
                 let primera = e1.procesar(ganancia * empujado + ASIMETRIA) - desplazamiento;
                 let segunda = e2.procesar(3.0 * primera);
@@ -206,46 +305,89 @@ impl Overdrive {
     }
 }
 
+impl Overdrive {
+    fn limpiar(&mut self) {
+        self.previo = [PasaAltos::default(); 2];
+        self.posterior = [PasaAltos::default(); 2];
+        self.sin_dc = [PasaAltos::default(); 2];
+        self.etapas = [[TanhSuave::default(); 3]; 2];
+        self.recorte = [RecorteDuro::default(); 2];
+        for filtro in self
+            .empuje_medios
+            .iter_mut()
+            .chain(&mut self.recorte_medios)
+            .chain(&mut self.graves)
+            .chain(&mut self.medios)
+            .chain(self.bocina.iter_mut().flatten())
+            .chain(self.subida.iter_mut().flatten())
+            .chain(self.bajada.iter_mut().flatten())
+        {
+            filtro.reiniciar();
+        }
+    }
+
+    fn ganancia_total(&self) -> f32 {
+        db_a_ganancia(self.ganancia_db + self.caracter.ganancia_interna_db())
+    }
+
+    fn adoptar_pedido(&mut self) {
+        self.caracter = self.pedido;
+        self.limpiar();
+        self.configurar();
+        self.ganancia.fijar(self.ganancia_total());
+    }
+}
+
 impl Pedal for Overdrive {
     fn preparar(&mut self, frecuencia: f32, _max_bloque: usize) {
         self.fs = frecuencia;
         self.ganancia.preparar(frecuencia);
         self.mezcla.preparar(frecuencia);
+        self.nivel.preparar(frecuencia);
+        self.presencia.preparar(frecuencia);
+        self.presencia.fijar(1.0);
         self.configurar();
     }
 
     fn reiniciar(&mut self) {
-        self.previo = [PasaAltos::default(); 2];
-        self.posterior = [PasaAltos::default(); 2];
-        self.empuje_medios.iter_mut().for_each(Biquad::reiniciar);
-        self.recorte_medios.iter_mut().for_each(Biquad::reiniciar);
-        self.bocina.iter_mut().flatten().for_each(Biquad::reiniciar);
-        self.subida.iter_mut().flatten().for_each(Biquad::reiniciar);
-        self.etapas = [[TanhSuave::default(); 3]; 2];
-        self.bajada.iter_mut().flatten().for_each(Biquad::reiniciar);
-        self.ganancia.saltar();
+        self.adoptar_pedido();
+        self.presencia.fijar(1.0);
         self.mezcla.saltar();
+        self.nivel.saltar();
     }
 
     fn aplicar(&mut self, valores: &BTreeMap<String, f32>) {
-        self.caracter = Caracter::desde(valor(valores, "modo", 1.0));
-        let ganancia_db = valor(valores, "ganancia_db", 18.0).clamp(0.0, 45.0)
-            + self.caracter.ganancia_interna_db();
-        self.ganancia.objetivo(db_a_ganancia(ganancia_db));
+        self.pedido = Caracter::desde(valor(valores, "modo", 1.0));
+        self.presencia
+            .objetivo(if self.pedido == self.caracter { 1.0 } else { 0.0 });
+        self.ganancia_db = valor(valores, "ganancia_db", 18.0).clamp(0.0, 45.0);
+        self.ganancia.objetivo(self.ganancia_total());
         self.mezcla
             .objetivo(valor(valores, "mezcla", 1.0).clamp(0.0, 1.0));
         self.tono = valor(valores, "tono", 0.5);
+        self.graves_db = valor(valores, "graves_db", 0.0).clamp(-12.0, 12.0);
+        self.medios_db = valor(valores, "medios_db", 0.0).clamp(-12.0, 12.0);
+        self.nivel
+            .objetivo(db_a_ganancia(valor(valores, "nivel_db", 0.0).clamp(-12.0, 12.0)));
         self.configurar();
     }
 
     fn procesar(&mut self, izq: &mut [f32], der: &mut [f32]) {
         for (l, r) in izq.iter_mut().zip(der.iter_mut()) {
+            let presencia = self.presencia.siguiente();
+            if presencia == 0.0 && self.pedido != self.caracter {
+                self.adoptar_pedido();
+                self.presencia.objetivo(1.0);
+            }
             let ganancia = self.ganancia.siguiente();
             let mezcla = self.mezcla.siguiente();
+            let nivel = self.nivel.siguiente();
             for (canal, muestra) in [l, r].into_iter().enumerate() {
                 let x = *muestra;
-                let mojado = self.saturar_sobremuestreado(canal, x, ganancia);
-                *muestra = x + (mojado - x) * mezcla;
+                let saturado = self.saturar_sobremuestreado(canal, x, ganancia);
+                let con_graves = self.graves[canal].procesar(saturado);
+                let mojado = self.medios[canal].procesar(con_graves) * presencia;
+                *muestra = (x + (mojado - x) * mezcla) * nivel;
             }
         }
     }
@@ -417,7 +559,7 @@ mod tests {
             let suave = rms(&procesar_seno(&pares(()), 196.0, 0.01));
             20.0 * (fuerte / suave).log10()
         };
-        let (od, dist) = (rango(1.0), rango(2.0));
+        let (od, dist) = (rango(1.0), rango(5.0));
         assert!(
             dist < od - 3.0,
             "rango dinámico: overdrive {od} dB, distorsión {dist} dB"
@@ -428,7 +570,7 @@ mod tests {
     fn modo_distorsion_es_tight_en_graves() {
         let base = [("ganancia_db", 30.0), ("tono", 0.6), ("mezcla", 1.0)];
         let od = procesar_seno(&[base[0], base[1], base[2], ("modo", 1.0)], 70.0, 0.1);
-        let dist = procesar_seno(&[base[0], base[1], base[2], ("modo", 2.0)], 70.0, 0.1);
+        let dist = procesar_seno(&[base[0], base[1], base[2], ("modo", 5.0)], 70.0, 0.1);
         assert!(
             magnitud(&dist, 70.0) < magnitud(&od, 70.0) * 0.7,
             "los graves no se aprietan"
@@ -468,7 +610,7 @@ mod tests {
                 ("ganancia_db", 40.0),
                 ("tono", 1.0),
                 ("mezcla", 1.0),
-                ("modo", 2.0),
+                ("modo", 5.0),
             ],
             5_000.0,
             0.3,
@@ -489,9 +631,151 @@ mod tests {
             ("ganancia_db", 45.0),
             ("tono", 1.0),
             ("mezcla", 1.0),
-            ("modo", 2.0),
+            ("modo", 5.0),
         ];
         comprobar_estable(&mut Overdrive::default(), &pares);
         comprobar_sin_asignaciones(&mut Overdrive::default(), &pares);
+    }
+
+    fn huella(pares: &[(&str, f32)]) -> (f64, f64) {
+        let mut pedal = Overdrive::default();
+        listo(&mut pedal, FS, pares);
+        let original: Vec<f32> = seno(220.0, 0.3, 9600, FS).iter().zip(ruido(9600, 5)).map(|(a, b)| a + 0.05 * b).collect();
+        let (mut izq, mut der) = (original.clone(), original);
+        procesar(&mut pedal, &mut izq, &mut der, 64);
+        (
+            izq.iter().map(|x| f64::from(x.abs())).sum(),
+            izq.iter().enumerate().map(|(i, x)| f64::from(*x) * (i % 97) as f64).sum(),
+        )
+    }
+
+    const BASE: [(&str, f32); 3] = [("ganancia_db", 24.0), ("tono", 0.5), ("mezcla", 1.0)];
+
+    fn con(modo: f32, extra: &[(&'static str, f32)]) -> Vec<(&'static str, f32)> {
+        let mut pares = BASE.to_vec();
+        pares.push(("modo", modo));
+        pares.extend_from_slice(extra);
+        pares
+    }
+
+    #[test]
+    fn perillas_en_cero_no_cambian_el_sonido() {
+        let cerca = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-3 * b.0.abs().max(1.0) && (a.1 - b.1).abs() < 1e-3 * b.1.abs().max(1.0);
+        let ceros = [("graves_db", 0.0), ("medios_db", 0.0), ("nivel_db", 0.0)];
+        assert!(cerca(huella(&con(0.0, &ceros)), (8664.995254947338, -74.72452335525304)));
+        assert!(cerca(huella(&con(1.0, &ceros)), (2864.9832990076393, -5406.497668997385)));
+    }
+
+    #[test]
+    fn metal_suena_como_el_modo_2_viejo() {
+        let h = huella(&con(5.0, &[]));
+        assert!((h.0 - 2116.410858567804).abs() < 1e-3 * 2116.4 && (h.1 - -819.5054909139872).abs() < 1.0, "{h:?}");
+    }
+
+    fn perfil(modo: f32) -> Vec<f32> {
+        let salida = procesar_seno(&con(modo, &[]), 220.0, 0.3);
+        let base = magnitud(&salida, 220.0);
+        (2..=7).map(|k| magnitud(&salida, 220.0 * k as f32) / base).collect()
+    }
+
+    #[test]
+    fn cada_tipo_satura_distinto() {
+        let perfiles: Vec<Vec<f32>> = (0..6).map(|m| perfil(m as f32)).collect();
+        for a in 0..6 {
+            for b in a + 1..6 {
+                let diferencia: f32 = perfiles[a].iter().zip(&perfiles[b]).map(|(x, y)| (x - y).abs()).sum();
+                assert!(diferencia > 0.05, "tipos {a} y {b} suenan casi igual ({diferencia})");
+            }
+        }
+    }
+
+    #[test]
+    fn fuzz_satura_mas_que_distorsion() {
+        let rango = |modo: f32| {
+            let fuerte = rms(&procesar_seno(&con(modo, &[]), 196.0, 0.1));
+            let suave = rms(&procesar_seno(&con(modo, &[]), 196.0, 0.01));
+            20.0 * (fuerte / suave).log10()
+        };
+        let (fuzz, dist, crunch) = (rango(4.0), rango(3.0), rango(2.0));
+        assert!(fuzz < dist && dist < crunch, "rango dinámico: fuzz {fuzz} dist {dist} crunch {crunch}");
+    }
+
+    #[test]
+    fn tipos_con_volumen_parecido() {
+        let referencia = rms(&procesar_seno(&con(1.0, &[]), 220.0, 0.3));
+        for modo in [2.0, 3.0, 4.0] {
+            let db = 20.0 * (rms(&procesar_seno(&con(modo, &[]), 220.0, 0.3)) / referencia).log10();
+            assert!(db.abs() < 6.0, "tipo {modo}: {db} dB");
+        }
+    }
+
+    #[test]
+    fn nivel_sube_y_baja() {
+        let normal = rms(&procesar_seno(&con(1.0, &[]), 220.0, 0.3));
+        let arriba = rms(&procesar_seno(&con(1.0, &[("nivel_db", 6.0)]), 220.0, 0.3));
+        let abajo = rms(&procesar_seno(&con(1.0, &[("nivel_db", -6.0)]), 220.0, 0.3));
+        assert!((arriba / normal - 2.0).abs() < 0.1, "{}", arriba / normal);
+        assert!((abajo / normal - 0.5).abs() < 0.05, "{}", abajo / normal);
+    }
+
+    #[test]
+    fn graves_y_medios_mueven_su_banda() {
+        let banda = |extra: &[(&'static str, f32)], f: f32| magnitud(&procesar_seno(&con(0.0, extra), f, 0.05), f);
+        assert!(banda(&[("graves_db", 12.0)], 100.0) > 2.0 * banda(&[], 100.0));
+        assert!(banda(&[("medios_db", 12.0)], 800.0) > 2.0 * banda(&[], 800.0));
+        assert!(banda(&[("medios_db", -12.0)], 800.0) < 0.5 * banda(&[], 800.0));
+    }
+
+    #[test]
+    fn ningun_tipo_deja_corriente_continua() {
+        for modo in 0..6 {
+            let salida = procesar_seno(&[("ganancia_db", 30.0), ("tono", 0.5), ("mezcla", 1.0), ("modo", modo as f32)], 110.0, 0.3);
+            let media = salida.iter().sum::<f32>() / salida.len() as f32;
+            assert!(media.abs() < 0.1 * rms(&salida), "tipo {modo}: media {media} rms {}", rms(&salida));
+        }
+    }
+
+    #[test]
+    fn ningun_tipo_mete_notas_falsas() {
+        for modo in 0..6 {
+            let mut pedal = Overdrive::default();
+            listo(&mut pedal, FS, &[("modo", modo as f32), ("ganancia_db", 30.0), ("tono", 0.6)]);
+            let original = seno(2_637.0, 0.3, 96_000, FS);
+            let (mut izq, mut der) = (original.clone(), original);
+            procesar(&mut pedal, &mut izq, &mut der, 64);
+            let cola = &izq[48_000..];
+            let potencia = |k: usize| {
+                let (re, im) = cola.iter().enumerate().fold((0.0f64, 0.0f64), |(re, im), (n, x)| {
+                    let w = std::f64::consts::TAU * ((k * n) % 48_000) as f64 / 48_000.0;
+                    (re + f64::from(*x) * w.cos(), im + f64::from(*x) * w.sin())
+                });
+                2.0 * (re * re + im * im) / 48_000f64.powi(2)
+            };
+            let total = f64::from(energia(cola)) / 48_000.0;
+            let legitima: f64 = potencia(0) / 2.0 + (1..=9).map(|k| potencia(2_637 * k)).sum::<f64>();
+            let falsas_db = 10.0 * ((total - legitima).max(1e-12) / total).log10();
+            assert!(falsas_db < -38.0, "tipo {modo}: notas falsas a {falsas_db:.1} dB");
+        }
+    }
+
+    #[test]
+    fn cambiar_de_tipo_no_da_golpe() {
+        for de in 0..6 {
+            for a in (0..6).filter(|a| *a != de) {
+                let mut pedal = Overdrive::default();
+                listo(&mut pedal, FS, &con(de as f32, &[]));
+                let original = seno(110.0, 0.3, 48_000, FS);
+                let (mut izq, mut der) = (original.clone(), original);
+                for (n, (i, d)) in izq.chunks_mut(100).zip(der.chunks_mut(100)).enumerate() {
+                    if n == 201 {
+                        pedal.aplicar(&valores(&con(a as f32, &[])));
+                    }
+                    pedal.procesar(i, d);
+                }
+                let normal = salto_maximo(&izq[10_000..20_000]).max(salto_maximo(&izq[38_000..]));
+                let cambio = salto_maximo(&izq[20_000..30_000]);
+                assert!(cambio < 1.3 * normal + 0.01, "{de} a {a}: salto {cambio}, normal {normal}");
+            }
+        }
     }
 }

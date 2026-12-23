@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use musa_catalogo::{ParamSpec, PedalConfig, PedalId, Preset, ORDEN_CADENA, PEDALES};
+use musa_catalogo::{Gabinete, ParamSpec, PedalConfig, PedalId, Preset, ORDEN_CADENA, PEDALES};
 use nih_plug::prelude::*;
 use nih_plug_egui::create_egui_editor;
 use nih_plug_egui::egui::{
@@ -12,6 +12,7 @@ use nih_plug_egui::egui::{
     StrokeKind, TextureHandle, Ui, Vec2,
 };
 
+use crate::afinador;
 use crate::ajustes;
 use crate::iconos;
 use crate::params::{Modo, MusaParams};
@@ -32,10 +33,12 @@ const APAGADO: Color32 = Color32::from_rgb(0x3a, 0x38, 0x33);
 
 const NOMBRES_PEDALES: [&str; PEDALES] = [
     "Puerta",
+    "Octavador",
     "Overdrive",
     "Compresor",
     "EQ",
     "Chorus",
+    "Flanger",
     "Phaser",
     "Trémolo",
     "Delay",
@@ -48,17 +51,209 @@ struct EstadoGui {
     iconos: HashMap<String, Option<TextureHandle>>,
     editando: Option<PedalId>,
     recalibrar: Option<(usize, Instant)>,
-    sin_guardar: bool,
+    sin_guardar: BTreeMap<String, String>,
     aviso: Option<(String, Instant)>,
+    nombre: Option<(String, String)>,
+    afinador: Option<Lectura>,
+    solo: Option<SoloGui>,
+}
+
+#[derive(Default)]
+struct Lectura {
+    nota: String,
+    cents: f32,
+    vista: Option<Instant>,
+}
+
+impl Lectura {
+    fn actualizar(&mut self, hz: Option<f32>) {
+        let Some(hz) = hz else {
+            if self.vista.is_some_and(|t| t.elapsed() > Duration::from_millis(1_500)) {
+                *self = Self::default();
+            }
+            return;
+        };
+        let (nota, cents) = afinador::nota(hz);
+        if nota == self.nota {
+            self.cents += 0.3 * (cents - self.cents);
+        } else {
+            self.nota = nota;
+            self.cents = cents;
+        }
+        self.vista = Some(Instant::now());
+    }
+}
+
+struct SoloGui {
+    ajustes: crate::solo::AjustesSolo,
+    entradas: Vec<crate::solo::Dispositivo>,
+    salidas: Vec<crate::solo::Dispositivo>,
+    listado: Option<Instant>,
+    escribir: Option<Instant>,
+    sano: bool,
+    aviso: Option<String>,
+}
+
+fn impedimento_para_nuevo(gui: &EstadoGui) -> Option<String> {
+    gui.sin_guardar
+        .values()
+        .next()
+        .map(|nombre| format!("Guarda \"{nombre}\" primero, o pulsa Recargar para descartarlo"))
+}
+
+fn texto_sin_guardar(gui: &EstadoGui, actual: Option<&str>) -> Option<String> {
+    if actual.is_some_and(|id| gui.sin_guardar.contains_key(id)) {
+        return Some("Cambios sin guardar".to_string());
+    }
+    let nombre = gui.sin_guardar.values().next()?;
+    let corto: String = nombre.chars().take(18).collect();
+    Some(format!("Falta guardar {corto}"))
+}
+
+fn fijar_preset(params: &MusaParams, setter: &ParamSetter, indice: i32) {
+    setter.begin_set_parameter(&params.preset);
+    setter.set_parameter(&params.preset, indice);
+    setter.end_set_parameter(&params.preset);
+}
+
+fn cambiar_gabinete(params: &MusaParams, estado: &Estado, gui: &mut EstadoGui, indice: usize) {
+    if let Ok(mut presets) = params.presets.write() {
+        if let Some(preset) = presets.get_mut(indice) {
+            preset.gabinete = preset.gabinete.siguiente();
+            gui.sin_guardar.insert(preset.id.clone(), preset.nombre.clone());
+        }
+    }
+    estado.ediciones.fetch_add(1, Ordering::Release);
+    gui.recalibrar = Some((indice, Instant::now()));
+}
+
+fn solo_inicio(gui: &mut EstadoGui, params: &MusaParams, setter: &ParamSetter) {
+    if gui.solo.is_some() || !crate::solo::es_solo() {
+        return;
+    }
+    let guardados = crate::solo::AjustesSolo::leer();
+    let ajustes = match guardados {
+        Some(a) => {
+            fijar_entrada(params, setter, a.entrada_db);
+            let presets = params.presets.read().map(|p| p.clone()).unwrap_or_default();
+            fijar_preset(params, setter, a.indice(&presets));
+            a
+        }
+        None => crate::solo::AjustesSolo {
+            entrada_db: params.entrada.value(),
+            preset: params.preset.value(),
+            preset_id: None,
+            entrada: crate::solo::por_defecto(true),
+            salida: crate::solo::por_defecto(false),
+        },
+    };
+    gui.solo = Some(SoloGui {
+        ajustes,
+        entradas: Vec::new(),
+        salidas: Vec::new(),
+        listado: None,
+        escribir: None,
+        sano: false,
+        aviso: None,
+    });
+}
+
+fn nombre_de(lista: &[crate::solo::Dispositivo], nodo: &Option<String>) -> String {
+    nodo.as_ref()
+        .map(|n| lista.iter().find(|d| d.nodo == *n).map_or("Desconectada".to_string(), |d| d.nombre.clone()))
+        .unwrap_or_else(|| "Ninguna".to_string())
+}
+
+fn selector_audio(ui: &mut Ui, zona: Rect, gui: &mut EstadoGui, params: &MusaParams) {
+    let Some(solo) = gui.solo.as_mut() else { return };
+    let espera = if solo.sano { Duration::from_secs(3) } else { Duration::from_millis(700) };
+    if solo.listado.is_none_or(|t| t.elapsed() > espera) {
+        solo.entradas = crate::solo::dispositivos(true);
+        solo.salidas = crate::solo::dispositivos(false);
+        solo.listado = Some(Instant::now());
+        let entrada = solo.ajustes.entrada.as_ref().and_then(|n| solo.entradas.iter().find(|d| d.nodo == *n));
+        let salida = solo.ajustes.salida.as_ref().and_then(|n| solo.salidas.iter().find(|d| d.nodo == *n));
+        let mut problema = None;
+        if solo.ajustes.entrada.is_some() && entrada.is_none() {
+            problema = Some("Interfaz desconectada".to_string());
+        }
+        if let Some(d) = entrada {
+            if let Err(e) = crate::solo::enlazar(d, true, true) {
+                problema = Some(format!("No pude conectar la entrada: {e}"));
+            }
+        }
+        if let Some(d) = salida {
+            match crate::solo::enlazar(d, false, true) {
+                Ok(()) => crate::solo::limpiar_salida(d),
+                Err(e) => problema = Some(format!("No pude conectar la salida: {e}")),
+            }
+        }
+        solo.sano = problema.is_none();
+        solo.aviso = problema;
+    }
+    let actuales = (params.entrada.value(), params.preset.value());
+    if actuales != (solo.ajustes.entrada_db, solo.ajustes.preset) || solo.ajustes.preset_id.is_none() {
+        solo.ajustes.entrada_db = actuales.0;
+        solo.ajustes.preset = actuales.1;
+        let id = params.presets.read().ok().and_then(|p| p.get(actuales.1.max(0) as usize).map(|p| p.id.clone()));
+        if id.is_some() {
+            solo.escribir = Some(Instant::now() + Duration::from_millis(600));
+        }
+        solo.ajustes.preset_id = id;
+    }
+    if solo.escribir.is_some_and(|t| Instant::now() >= t) {
+        solo.escribir = None;
+        solo.ajustes.guardar();
+    }
+    let mut fila = ui.new_child(egui::UiBuilder::new().max_rect(zona).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    fila.spacing_mut().item_spacing.x = 6.0;
+    if solo.entradas.is_empty() && solo.salidas.is_empty() {
+        fila.label(egui::RichText::new("PipeWire no disponible").font(FontId::proportional(11.0)).color(TEXTO_TENUE));
+        return;
+    }
+    for captura in [true, false] {
+        let (lista, elegido) = if captura { (&solo.entradas, &solo.ajustes.entrada) } else { (&solo.salidas, &solo.ajustes.salida) };
+        let mut nuevo = None;
+        fila.label(egui::RichText::new(if captura { "Entrada" } else { "Salida" }).font(FontId::proportional(11.0)).color(TEXTO_TENUE));
+        egui::ComboBox::from_id_salt(if captura { "solo-entrada" } else { "solo-salida" })
+            .width(130.0)
+            .selected_text(nombre_de(lista, elegido))
+            .show_ui(&mut fila, |ui| {
+                for d in lista {
+                    if ui.selectable_label(elegido.as_deref() == Some(d.nodo.as_str()), &d.nombre).clicked() {
+                        nuevo = Some(d.clone());
+                    }
+                }
+            });
+        if let Some(d) = nuevo {
+            if let Some(viejo) = elegido.as_ref().and_then(|n| lista.iter().find(|x| x.nodo == *n)) {
+                let _ = crate::solo::enlazar(viejo, captura, false);
+            }
+            solo.aviso = crate::solo::enlazar(&d, captura, true).err().map(|e| format!("No pude conectar: {e}"));
+            if !captura && solo.aviso.is_none() {
+                crate::solo::limpiar_salida(&d);
+            }
+            if captura {
+                solo.ajustes.entrada = Some(d.nodo);
+            } else {
+                solo.ajustes.salida = Some(d.nodo);
+            }
+            solo.ajustes.guardar();
+        }
+    }
+    if let Some(aviso) = &solo.aviso {
+        fila.label(egui::RichText::new(aviso).font(FontId::proportional(11.0)).color(BRONCE_CLARO));
+    }
 }
 
 impl EstadoGui {
     fn recargar(&mut self, params: &MusaParams, estado: &Estado) {
         recargar_presets(params);
         estado.recargas.fetch_add(1, Ordering::Release);
+        crate::nuevo::completar_iconos(&dir_presets());
         self.rutas = iconos::rutas_por_id(&dir_presets());
         self.iconos.clear();
-        self.sin_guardar = false;
+        self.sin_guardar.clear();
         self.recalibrar = None;
     }
 
@@ -265,7 +460,7 @@ fn boton(ui: &mut Ui, texto: &str) -> bool {
     respuesta.clicked()
 }
 
-fn boton_alterno(ui: &mut Ui, texto: &str, activo: bool) -> bool {
+fn boton_alterno(ui: &mut Ui, texto: &str, activo: bool, ayuda: &str) -> bool {
     let galeria =
         ui.painter()
             .layout_no_wrap(texto.to_string(), FontId::proportional(13.0), PERGAMINO);
@@ -293,7 +488,7 @@ fn boton_alterno(ui: &mut Ui, texto: &str, activo: bool) -> bool {
     ui.painter()
         .galley(rect.center() - galeria.size() / 2.0, galeria, PERGAMINO);
     respuesta
-        .on_hover_text("Simula la bocina de un amplificador; apágalo si ya usas uno")
+        .on_hover_text(ayuda)
         .clicked()
 }
 
@@ -453,7 +648,7 @@ fn carrusel(
         ui.vertical_centered(|ui| {
             ui.add_space(24.0);
             ui.label(
-                egui::RichText::new("Genera un preset con la app y pulsa Recargar")
+                egui::RichText::new("Crea uno con Nuevo o pídelo al Oráculo y pulsa Recargar")
                     .color(TEXTO_TENUE),
             );
         });
@@ -645,11 +840,11 @@ fn editar_valor(
                 })
                 .valores
                 .insert(clave.to_string(), valor);
+            gui.sin_guardar.insert(preset.id.clone(), preset.nombre.clone());
         }
     }
     estado.ediciones.fetch_add(1, Ordering::Release);
     gui.recalibrar = Some((indice, Instant::now() + Duration::from_millis(350)));
-    gui.sin_guardar = true;
 }
 
 fn recalibrar_pendiente(params: &MusaParams, estado: &Estado, gui: &mut EstadoGui) {
@@ -709,6 +904,7 @@ fn guardar(
         gui.avisar(format!("No se pudo guardar: {error}"));
         return;
     }
+    gui.sin_guardar.remove(&preset.id);
     if let Ok(mut presets) = params.presets.write() {
         if let Some(p) = presets.get_mut(indice) {
             *p = preset;
@@ -733,7 +929,6 @@ fn guardar(
     }
     gui.recalibrar = Some((indice, Instant::now()));
     recalibrar_pendiente(params, estado, gui);
-    gui.sin_guardar = false;
     gui.avisar("Preset guardado");
 }
 
@@ -790,7 +985,10 @@ fn barra(ui: &mut Ui, rect: Rect, spec: &ParamSpec, actual: f32) -> Option<f32> 
 }
 
 fn selector(ui: &mut Ui, rect: Rect, spec: &ParamSpec, actual: f32) -> Option<f32> {
-    let opciones = ajustes::opciones(spec.clave);
+    let opciones = ajustes::opciones(musa_catalogo::pedal_de(spec), spec.clave);
+    if opciones.len() > 3 {
+        return menu(ui, rect, spec, actual, opciones);
+    }
     let ancho = rect.width() / opciones.len().max(1) as f32;
     let mut nuevo = None;
     for (i, texto) in opciones.iter().enumerate() {
@@ -828,6 +1026,70 @@ fn selector(ui: &mut Ui, rect: Rect, spec: &ParamSpec, actual: f32) -> Option<f3
         }
     }
     nuevo
+}
+
+fn menu(ui: &mut Ui, rect: Rect, spec: &ParamSpec, actual: f32, opciones: &[&str]) -> Option<f32> {
+    let elegido = (actual.round() - spec.min).max(0.0) as usize;
+    let mut nuevo = None;
+    let mut hijo = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    egui::ComboBox::from_id_salt(("menu", spec.clave, spec.max as i32))
+        .width(rect.width() - 6.0)
+        .selected_text(opciones.get(elegido).copied().unwrap_or(""))
+        .show_ui(&mut hijo, |ui| {
+            for (i, texto) in opciones.iter().enumerate() {
+                if ui.selectable_label(i == elegido, *texto).clicked() && i != elegido {
+                    nuevo = Some(spec.min + i as f32);
+                }
+            }
+        })
+        .response
+        .on_hover_text(spec.descripcion);
+    nuevo
+}
+
+fn campo_nombre(ui: &mut Ui, interior: Rect, indice: usize, preset: &Preset, gui: &mut EstadoGui, params: &MusaParams) {
+    if gui.nombre.as_ref().is_none_or(|(id, _)| *id != preset.id) {
+        gui.nombre = Some((preset.id.clone(), preset.nombre.clone()));
+    }
+    let mut zona = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(
+        Pos2::new(interior.left() + 180.0, interior.top()),
+        Pos2::new(interior.right() - 250.0, interior.top() + 24.0),
+    )));
+    let Some((_, texto)) = gui.nombre.as_mut() else {
+        return;
+    };
+    let respuesta = zona.add(
+        egui::TextEdit::singleline(texto)
+            .hint_text("Nombre del preset")
+            .desired_width(f32::INFINITY),
+    );
+    if !respuesta.lost_focus() || texto.trim() == preset.nombre {
+        return;
+    }
+    if texto.trim().is_empty() {
+        gui.nombre = None;
+        return;
+    }
+    let nuevo_nombre = texto.clone();
+    let carpeta = gui.carpeta(preset);
+    let mut en_disco = musa_catalogo::leer_preset(&carpeta.join("preset.json")).unwrap_or_else(|_| preset.clone());
+    match crate::nuevo::renombrar(&carpeta, &mut en_disco, &nuevo_nombre) {
+        Err(error) => gui.avisar(error),
+        Ok(()) => {
+            if let Ok(mut lista) = params.presets.write() {
+                if let Some(p) = lista.get_mut(indice) {
+                    p.nombre = en_disco.nombre.clone();
+                }
+            }
+            gui.iconos.remove(&preset.id);
+            gui.rutas.insert(preset.id.clone(), carpeta.join("icono.png"));
+            if let Some(pendiente) = gui.sin_guardar.get_mut(&preset.id) {
+                pendiente.clone_from(&en_disco.nombre);
+            }
+            gui.nombre = Some((preset.id.clone(), en_disco.nombre));
+            gui.avisar("Nombre guardado");
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -880,8 +1142,7 @@ fn panel_edicion(
         Some((texto, momento)) if momento.elapsed() < Duration::from_secs(3) => {
             Some((texto.clone(), PERGAMINO))
         }
-        _ if gui.sin_guardar => Some(("Cambios sin guardar".to_string(), BRONCE_CLARO)),
-        _ => None,
+        _ => texto_sin_guardar(gui, actual.map(|(_, p)| p.id.as_str())).map(|t| (t, BRONCE_CLARO)),
     };
     if let Some((texto, color)) = estado_texto {
         botones.label(
@@ -901,14 +1162,17 @@ fn panel_edicion(
         );
         return;
     };
+    campo_nombre(ui, interior, indice, preset, gui, params);
     let valores = preset.pedales.get(&id).map(|c| &c.valores);
-    let total = pedal.params.len().max(1) as f32;
+    let tipo = valores.map_or(0.0, |v| musa_catalogo::tipo_actual(id, v));
+    let visibles: Vec<&ParamSpec> = pedal.params.iter().filter(|p| musa_catalogo::aplica(p, tipo)).collect();
+    let total = visibles.len().max(1) as f32;
     let separacion = 22.0;
     let ancho = ((interior.width() - (total - 1.0) * separacion) / total).min(170.0);
     let ocupado = ancho * total + separacion * (total - 1.0);
     let inicio = interior.center().x - ocupado / 2.0;
     let arriba = interior.top() + 52.0;
-    for (n, spec) in pedal.params.iter().enumerate() {
+    for (n, spec) in visibles.into_iter().enumerate() {
         let actual = valores
             .and_then(|v| v.get(spec.clave))
             .copied()
@@ -941,6 +1205,71 @@ fn panel_edicion(
     }
 }
 
+fn panel_afinador(ui: &mut Ui, zona: Rect, gui: &mut EstadoGui, estado: &Estado) {
+    let Some(lectura) = gui.afinador.as_mut() else { return };
+    let fs = estado.frecuencia.load(Ordering::Relaxed);
+    if fs > 0.0 {
+        lectura.actualizar(afinador::detectar(&estado.escucha.ultimas(fs), fs));
+    }
+    ui.ctx().request_repaint_after(Duration::from_millis(40));
+    ui.painter().rect_filled(zona, CornerRadius::same(10), con_alfa(FONDO_ABAJO, 200));
+    ui.painter().rect_stroke(zona, CornerRadius::same(10), Stroke::new(1.0, con_alfa(BRONCE, 150)), StrokeKind::Inside);
+
+    let sonando = lectura.vista.is_some();
+    let afinada = sonando && lectura.cents.abs() < 4.0;
+    let color = if afinada { BRONCE_CLARO } else { PERGAMINO };
+    let centro = Pos2::new(zona.center().x, zona.top() + 82.0);
+    let medio = 200.0;
+    let pintor = ui.painter();
+    pintor.text(
+        Pos2::new(centro.x, zona.top() + 34.0),
+        Align2::CENTER_CENTER,
+        if sonando { lectura.nota.as_str() } else { "–" },
+        FontId::proportional(38.0),
+        if sonando { color } else { TEXTO_TENUE },
+    );
+    pintor.line_segment(
+        [centro - Vec2::new(medio, 0.0), centro + Vec2::new(medio, 0.0)],
+        Stroke::new(1.5, con_alfa(PERGAMINO, 110)),
+    );
+    for marca in -5..=5 {
+        let x = centro.x + marca as f32 * medio / 5.0;
+        let alto = if marca == 0 { 13.0 } else { 5.0 };
+        pintor.line_segment(
+            [Pos2::new(x, centro.y - alto), Pos2::new(x, centro.y + alto)],
+            Stroke::new(if marca == 0 { 2.5 } else { 1.0 }, if marca == 0 { BRONCE } else { con_alfa(PERGAMINO, 110) }),
+        );
+    }
+    if sonando {
+        let x = centro.x + (lectura.cents / 50.0).clamp(-1.0, 1.0) * medio;
+        pintor.circle_filled(Pos2::new(x, centro.y), if afinada { 9.0 } else { 7.0 }, color);
+        pintor.text(
+            Pos2::new(centro.x, centro.y + 28.0),
+            Align2::CENTER_CENTER,
+            if afinada { "0".to_string() } else { format!("{:+.0}", lectura.cents) },
+            FontId::proportional(14.0),
+            color,
+        );
+    }
+
+    let mut botones = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(Rect::from_min_max(
+                Pos2::new(zona.right() - 130.0, zona.top() + 12.0),
+                Pos2::new(zona.right() - 14.0, zona.bottom() - 12.0),
+            ))
+            .layout(egui::Layout::top_down(egui::Align::RIGHT)),
+    );
+    botones.spacing_mut().item_spacing.y = 8.0;
+    if boton(&mut botones, "Cerrar") {
+        gui.afinador = None;
+    }
+    let silenciar = estado.silenciar.load(Ordering::Relaxed);
+    if boton_alterno(&mut botones, "Silenciar", silenciar, "Calla la salida mientras afinas") {
+        estado.silenciar.store(!silenciar, Ordering::Relaxed);
+    }
+}
+
 fn vista(
     ui: &mut Ui,
     presets: &[Preset],
@@ -969,8 +1298,8 @@ fn vista(
     let mut cabecera = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(Rect::from_min_size(
-                marco.right_top() - Vec2::new(230.0, 0.0),
-                Vec2::new(230.0, 30.0),
+                marco.right_top() - Vec2::new(200.0, 0.0),
+                Vec2::new(200.0, 30.0),
             ))
             .layout(egui::Layout::right_to_left(egui::Align::TOP)),
     );
@@ -978,16 +1307,21 @@ fn vista(
     if boton(&mut cabecera, "Recargar") {
         gui.recargar(params, estado);
     }
-    let gabinete = params.gabinete.value();
-    let texto = if gabinete {
-        "Gabinete: on"
-    } else {
-        "Gabinete: off"
-    };
-    if boton_alterno(&mut cabecera, texto, gabinete) {
-        setter.begin_set_parameter(&params.gabinete);
-        setter.set_parameter(&params.gabinete, !gabinete);
-        setter.end_set_parameter(&params.gabinete);
+    if boton(&mut cabecera, "Nuevo") {
+        match impedimento_para_nuevo(gui).map_or_else(|| crate::nuevo::crear(&dir_presets(), presets), Err) {
+            Err(error) => gui.avisar(error),
+            Ok((_, nuevo)) => {
+                gui.recargar(params, estado);
+                let indice = params.presets.read().ok().and_then(|lista| lista.iter().position(|p| p.id == nuevo.id));
+                if let Some(indice) = indice {
+                    setter.begin_set_parameter(&params.preset);
+                    setter.set_parameter(&params.preset, indice as i32);
+                    setter.end_set_parameter(&params.preset);
+                    gui.editando = Some(PedalId::Puerta);
+                    gui.avisar("Preset nuevo listo, ponle nombre");
+                }
+            }
+        }
     }
     let mut zona_entrada = ui.new_child(
         egui::UiBuilder::new()
@@ -999,6 +1333,32 @@ fn vista(
     );
     control_entrada(&mut zona_entrada, params, setter);
     greca(ui, marco.left(), marco.right(), marco.top() + 40.0);
+    solo_inicio(gui, params, setter);
+    selector_audio(ui, Rect::from_min_size(marco.left_top() + Vec2::new(0.0, 48.0), Vec2::new(marco.width(), 24.0)), gui, params);
+
+    let mut lateral = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(Rect::from_min_size(
+                marco.right_top() + Vec2::new(-200.0, 84.0),
+                Vec2::new(200.0, 80.0),
+            ))
+            .layout(egui::Layout::top_down(egui::Align::RIGHT)),
+    );
+    lateral.spacing_mut().item_spacing.y = 8.0;
+    if let (Some(indice), Some(preset)) = (vigente, activo) {
+        let texto = match preset.gabinete {
+            Gabinete::Guitarra => "Gabinete: guitarra",
+            Gabinete::Bajo => "Gabinete: bajo",
+            Gabinete::Apagado => "Gabinete: off",
+        };
+        if boton_alterno(&mut lateral, texto, preset.gabinete != Gabinete::Apagado, "Simula la bocina de un amplificador, apágalo si ya usas uno") {
+            cambiar_gabinete(params, estado, gui, indice);
+        }
+    }
+    if boton_alterno(&mut lateral, "Afinador", gui.afinador.is_some(), "Afina guitarra o bajo") {
+        gui.afinador = if gui.afinador.is_some() { None } else { Some(Lectura::default()) };
+        gui.editando = None;
+    }
 
     let centro = Pos2::new(marco.center().x, marco.top() + 192.0);
     let icono = activo.and_then(|p| gui.icono(ui.ctx(), &p.id));
@@ -1008,9 +1368,23 @@ fn vista(
         .map(|p| (p.nombre.as_str(), p.descripcion.as_str()))
         .unwrap_or((
             "Sin preset",
-            "Elige un preset o genera uno nuevo con la app",
+            "Elige un preset, crea uno con Nuevo o pídelo al Oráculo",
         ));
     let y_nombre = centro.y + 150.0;
+    if gui.editando.is_none() {
+        if let Some((texto, momento)) = &gui.aviso {
+            if momento.elapsed() < Duration::from_secs(3) {
+                ui.painter().text(
+                    Pos2::new(marco.center().x, marco.top() + if crate::solo::es_solo() { 82.0 } else { 58.0 }),
+                    Align2::CENTER_CENTER,
+                    texto,
+                    FontId::proportional(12.0),
+                    BRONCE_CLARO,
+                );
+                ui.ctx().request_repaint_after(Duration::from_millis(250));
+            }
+        }
+    }
     ui.painter().text(
         Pos2::new(marco.center().x, y_nombre),
         Align2::CENTER_CENTER,
@@ -1031,7 +1405,18 @@ fn vista(
         Pos2::new(marco.right(), y_nombre + 160.0),
     );
     recalibrar_pendiente(params, estado, gui);
+    if gui.editando.is_some() {
+        gui.afinador = None;
+    }
+    estado.afinando.store(gui.afinador.is_some(), Ordering::Relaxed);
     match gui.editando {
+        None if gui.afinador.is_some() => {
+            let zona = Rect::from_min_max(
+                Pos2::new(marco.left() + 6.0, y_nombre + 46.0),
+                Pos2::new(marco.right() - 6.0, marco.bottom() - 84.0),
+            );
+            panel_afinador(ui, zona, gui, estado);
+        }
         Some(id) => {
             let zona = Rect::from_min_max(
                 Pos2::new(marco.left() + 6.0, y_nombre + 46.0),
@@ -1091,4 +1476,56 @@ pub fn crear(params: Arc<MusaParams>, estado: Arc<Estado>) -> Option<Box<dyn Edi
             ctx.request_repaint_after(std::time::Duration::from_millis(120));
         },
     )
+}
+
+#[cfg(test)]
+mod pruebas_gui {
+    use super::*;
+
+    #[test]
+    fn nuevo_no_procede_con_cambios_sin_guardar() {
+        let mut gui = EstadoGui::default();
+        assert_eq!(impedimento_para_nuevo(&gui), None);
+        gui.sin_guardar.insert("a".into(), "Jungla".into());
+        assert_eq!(impedimento_para_nuevo(&gui).unwrap(), "Guarda \"Jungla\" primero, o pulsa Recargar para descartarlo");
+    }
+
+    #[test]
+    fn avisa_cual_preset_quedo_sin_guardar() {
+        let mut gui = EstadoGui::default();
+        assert_eq!(texto_sin_guardar(&gui, Some("a")), None);
+        gui.sin_guardar.insert("a".into(), "Jungla".into());
+        assert_eq!(texto_sin_guardar(&gui, Some("a")).unwrap(), "Cambios sin guardar");
+        assert_eq!(texto_sin_guardar(&gui, Some("b")).unwrap(), "Falta guardar Jungla");
+    }
+
+    #[test]
+    fn el_afinador_suaviza_y_olvida() {
+        let mut lectura = Lectura::default();
+        lectura.actualizar(Some(110.0));
+        assert_eq!(lectura.nota, "A2");
+        lectura.actualizar(Some(111.0));
+        assert!(lectura.cents > 0.0 && lectura.cents < 10.0);
+        lectura.actualizar(None);
+        assert_eq!(lectura.nota, "A2");
+        lectura.vista = Instant::now().checked_sub(Duration::from_secs(2));
+        lectura.actualizar(None);
+        assert!(lectura.nota.is_empty() && lectura.vista.is_none());
+    }
+
+    #[test]
+    fn la_cabecera_no_tapa_la_lira() {
+        let ctx = Context::default();
+        let mut ancho = 0.0;
+        let _ = ctx.run(Default::default(), |ctx| {
+            ancho = ctx.fonts(|f| {
+                ["Recargar", "Nuevo"]
+                    .iter()
+                    .map(|t| f.layout_no_wrap(t.to_string(), FontId::proportional(13.0), PERGAMINO).size().x + 26.0)
+                    .sum::<f32>()
+            }) + 6.0;
+        });
+        let libre = (ANCHO as f32 - 52.0) / 2.0 - 112.0 - 15.0;
+        assert!(ancho > 0.0 && ancho < libre, "{ancho} de {libre}");
+    }
 }

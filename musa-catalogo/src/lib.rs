@@ -3,30 +3,34 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-pub const VERSION_PRESET: u32 = 1;
+pub const VERSION_PRESET: u32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PedalId {
     Puerta,
+    Octavador,
     Overdrive,
     Compresor,
     Eq,
     Chorus,
+    Flanger,
     Phaser,
     Tremolo,
     Delay,
     Reverb,
 }
 
-pub const PEDALES: usize = 9;
+pub const PEDALES: usize = 11;
 
 pub const ORDEN_CADENA: [PedalId; PEDALES] = [
     PedalId::Puerta,
+    PedalId::Octavador,
     PedalId::Overdrive,
     PedalId::Compresor,
     PedalId::Eq,
     PedalId::Chorus,
+    PedalId::Flanger,
     PedalId::Phaser,
     PedalId::Tremolo,
     PedalId::Delay,
@@ -41,6 +45,7 @@ pub struct ParamSpec {
     pub max: f32,
     pub defecto: f32,
     pub discreto: bool,
+    pub tipos: &'static [u8],
     pub descripcion: &'static str,
 }
 
@@ -68,6 +73,27 @@ pub struct Preset {
     pub peticion_original: String,
     pub creado: String,
     pub pedales: BTreeMap<PedalId, PedalConfig>,
+    #[serde(default)]
+    pub gabinete: Gabinete,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Gabinete {
+    #[default]
+    Guitarra,
+    Bajo,
+    Apagado,
+}
+
+impl Gabinete {
+    pub fn siguiente(self) -> Self {
+        match self {
+            Gabinete::Guitarra => Gabinete::Bajo,
+            Gabinete::Bajo => Gabinete::Apagado,
+            Gabinete::Apagado => Gabinete::Guitarra,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -91,6 +117,7 @@ static CATALOGO: [PedalSpec; PEDALES] = [
                 max: -20.0,
                 defecto: -65.0,
                 discreto: false,
+                tipos: &[],
                 descripcion: "Nivel bajo el cual se cierra; más alto calla más ruido pero puede cortar notas suaves",
             },
             ParamSpec {
@@ -100,6 +127,7 @@ static CATALOGO: [PedalSpec; PEDALES] = [
                 max: 500.0,
                 defecto: 150.0,
                 discreto: false,
+                tipos: &[],
                 descripcion: "Qué tan lento se cierra; corto es seco y preciso, largo deja apagarse las notas",
             },
             ParamSpec {
@@ -109,14 +137,82 @@ static CATALOGO: [PedalSpec; PEDALES] = [
                 max: 1.0,
                 defecto: 0.5,
                 discreto: false,
+                tipos: &[],
                 descripcion: "Quita el siseo en notas suaves sin opacar las fuertes; 0 apagado, 1 máximo",
+            },
+        ],
+    },
+    PedalSpec {
+        id: PedalId::Octavador,
+        nombre: "Octavador",
+        descripcion: "Suma voces más graves o más agudas que tu nota. Mono es gordo y sintetizado, Poli aguanta acordes",
+        params: &[
+            ParamSpec {
+                clave: "tipo",
+                nombre: "Tipo",
+                min: 0.0,
+                max: 1.0,
+                defecto: 0.0,
+                discreto: true,
+                tipos: &[],
+                descripcion: "0 Mono sigue una nota y suena sintetizado, 1 Poli aguanta acordes",
+            },
+            ParamSpec {
+                clave: "intervalo_1",
+                nombre: "Voz 1",
+                min: -24.0,
+                max: 24.0,
+                defecto: -12.0,
+                discreto: false,
+                tipos: &[],
+                descripcion: "Semitonos de la primera voz, -12 es octava abajo y 7 quinta arriba",
+            },
+            ParamSpec {
+                clave: "nivel_1",
+                nombre: "Nivel 1",
+                min: 0.0,
+                max: 1.0,
+                defecto: 0.7,
+                discreto: false,
+                tipos: &[],
+                descripcion: "Volumen de la primera voz",
+            },
+            ParamSpec {
+                clave: "intervalo_2",
+                nombre: "Voz 2",
+                min: -24.0,
+                max: 24.0,
+                defecto: 12.0,
+                discreto: false,
+                tipos: &[],
+                descripcion: "Semitonos de la segunda voz, 12 es octava arriba",
+            },
+            ParamSpec {
+                clave: "nivel_2",
+                nombre: "Nivel 2",
+                min: 0.0,
+                max: 1.0,
+                defecto: 0.0,
+                discreto: false,
+                tipos: &[],
+                descripcion: "Volumen de la segunda voz",
+            },
+            ParamSpec {
+                clave: "directo",
+                nombre: "Directo",
+                min: 0.0,
+                max: 1.0,
+                defecto: 1.0,
+                discreto: false,
+                tipos: &[],
+                descripcion: "Volumen de la señal original",
             },
         ],
     },
     PedalSpec {
         id: PedalId::Overdrive,
         nombre: "Overdrive",
-        descripcion: "Saturación con tres caracteres: boost, overdrive o distorsión metal (modo 0, 1 o 2)",
+        descripcion: "Saturación en seis tipos, de un boost casi limpio a un fuzz o un metal apretado",
         params: &[
             ParamSpec {
                 clave: "ganancia_db",
@@ -125,6 +221,7 @@ static CATALOGO: [PedalSpec; PEDALES] = [
                 max: 45.0,
                 defecto: 18.0,
                 discreto: false,
+                tipos: &[],
                 descripcion: "Cantidad de saturación; 0-10 es un boost limpio, 15-25 overdrive, 30-45 distorsión pesada",
             },
             ParamSpec {
@@ -134,6 +231,7 @@ static CATALOGO: [PedalSpec; PEDALES] = [
                 max: 1.0,
                 defecto: 0.5,
                 discreto: false,
+                tipos: &[],
                 descripcion: "Brillo; bajo es oscuro y redondo, alto es brillante y agresivo",
             },
             ParamSpec {
@@ -143,16 +241,48 @@ static CATALOGO: [PedalSpec; PEDALES] = [
                 max: 1.0,
                 defecto: 1.0,
                 discreto: false,
+                tipos: &[],
                 descripcion: "Proporción de señal saturada; 1 es todo saturado, valores bajos mezclan con el limpio",
             },
             ParamSpec {
                 clave: "modo",
-                nombre: "Carácter",
+                nombre: "Tipo",
                 min: 0.0,
-                max: 2.0,
+                max: 5.0,
                 defecto: 1.0,
                 discreto: true,
-                descripcion: "0 boost casi limpio, 1 overdrive cálido, 2 distorsión metalera apretada",
+                tipos: &[],
+                descripcion: "0 boost casi limpio, 1 overdrive cálido, 2 crunch de ampli, 3 distorsión, 4 fuzz, 5 metal apretado",
+            },
+            ParamSpec {
+                clave: "graves_db",
+                nombre: "Graves",
+                min: -12.0,
+                max: 12.0,
+                defecto: 0.0,
+                discreto: false,
+                tipos: &[],
+                descripcion: "Cuerpo en graves después de saturar, 0 lo deja igual",
+            },
+            ParamSpec {
+                clave: "medios_db",
+                nombre: "Medios",
+                min: -12.0,
+                max: 12.0,
+                defecto: 0.0,
+                discreto: false,
+                tipos: &[],
+                descripcion: "Presencia en medios después de saturar, 0 lo deja igual",
+            },
+            ParamSpec {
+                clave: "nivel_db",
+                nombre: "Nivel",
+                min: -12.0,
+                max: 12.0,
+                defecto: 0.0,
+                discreto: false,
+                tipos: &[],
+                descripcion: "Volumen de salida del pedal",
             },
         ],
     },
@@ -168,6 +298,7 @@ static CATALOGO: [PedalSpec; PEDALES] = [
                 max: 0.0,
                 defecto: -20.0,
                 discreto: false,
+                tipos: &[],
                 descripcion: "Nivel a partir del cual comprime; más bajo comprime más",
             },
             ParamSpec {
@@ -177,6 +308,7 @@ static CATALOGO: [PedalSpec; PEDALES] = [
                 max: 20.0,
                 defecto: 4.0,
                 discreto: false,
+                tipos: &[],
                 descripcion: "Fuerza de la compresión; 2-3 sutil, 4-6 notable, más de 10 aplasta la dinámica",
             },
             ParamSpec {
@@ -186,6 +318,7 @@ static CATALOGO: [PedalSpec; PEDALES] = [
                 max: 100.0,
                 defecto: 10.0,
                 discreto: false,
+                tipos: &[],
                 descripcion: "Qué tan rápido reacciona; lento deja pasar el golpe de la púa, rápido lo aplana",
             },
             ParamSpec {
@@ -195,6 +328,7 @@ static CATALOGO: [PedalSpec; PEDALES] = [
                 max: 1000.0,
                 defecto: 120.0,
                 discreto: false,
+                tipos: &[],
                 descripcion: "Qué tan rápido suelta; largo da más sustain",
             },
             ParamSpec {
@@ -204,6 +338,7 @@ static CATALOGO: [PedalSpec; PEDALES] = [
                 max: 24.0,
                 defecto: 4.0,
                 discreto: false,
+                tipos: &[],
                 descripcion: "Volumen de salida para compensar lo que se comprimió",
             },
         ],
@@ -220,6 +355,7 @@ static CATALOGO: [PedalSpec; PEDALES] = [
                 max: 12.0,
                 defecto: 0.0,
                 discreto: false,
+                tipos: &[],
                 descripcion: "Cuerpo y calidez; subirlo engorda el sonido, bajarlo lo aclara",
             },
             ParamSpec {
@@ -229,6 +365,7 @@ static CATALOGO: [PedalSpec; PEDALES] = [
                 max: 12.0,
                 defecto: 0.0,
                 discreto: false,
+                tipos: &[],
                 descripcion: "Presencia; subirlo hace que la guitarra resalte, bajarlo da un sonido hueco y moderno",
             },
             ParamSpec {
@@ -238,6 +375,7 @@ static CATALOGO: [PedalSpec; PEDALES] = [
                 max: 12.0,
                 defecto: 0.0,
                 discreto: false,
+                tipos: &[],
                 descripcion: "Brillo y aire; subirlo da claridad, bajarlo da un sonido oscuro y vintage",
             },
         ],
@@ -254,6 +392,7 @@ static CATALOGO: [PedalSpec; PEDALES] = [
                 max: 5.0,
                 defecto: 0.8,
                 discreto: false,
+                tipos: &[],
                 descripcion: "Rapidez de la ondulación; lento es etéreo, rápido es tipo vibrato",
             },
             ParamSpec {
@@ -263,6 +402,7 @@ static CATALOGO: [PedalSpec; PEDALES] = [
                 max: 1.0,
                 defecto: 0.5,
                 discreto: false,
+                tipos: &[],
                 descripcion: "Intensidad de la ondulación; alto suena desafinado y acuático",
             },
             ParamSpec {
@@ -272,7 +412,55 @@ static CATALOGO: [PedalSpec; PEDALES] = [
                 max: 1.0,
                 defecto: 0.5,
                 discreto: false,
+                tipos: &[],
                 descripcion: "Cantidad de efecto; 0.5 es el chorus clásico",
+            },
+        ],
+    },
+    PedalSpec {
+        id: PedalId::Flanger,
+        nombre: "Flanger",
+        descripcion: "Barrido metálico tipo jet que sube y baja",
+        params: &[
+            ParamSpec {
+                clave: "velocidad_hz",
+                nombre: "Velocidad",
+                min: 0.05,
+                max: 5.0,
+                defecto: 0.3,
+                discreto: false,
+                tipos: &[],
+                descripcion: "Rapidez del barrido, lento es un jet y rápido es agitado",
+            },
+            ParamSpec {
+                clave: "profundidad",
+                nombre: "Profundidad",
+                min: 0.0,
+                max: 1.0,
+                defecto: 0.7,
+                discreto: false,
+                tipos: &[],
+                descripcion: "Amplitud del barrido",
+            },
+            ParamSpec {
+                clave: "realimentacion",
+                nombre: "Realimentación",
+                min: 0.0,
+                max: 0.9,
+                defecto: 0.5,
+                discreto: false,
+                tipos: &[],
+                descripcion: "Cuánto se repite el barrido, alto suena metálico",
+            },
+            ParamSpec {
+                clave: "mezcla",
+                nombre: "Mezcla",
+                min: 0.0,
+                max: 1.0,
+                defecto: 0.5,
+                discreto: false,
+                tipos: &[],
+                descripcion: "Cantidad de efecto",
             },
         ],
     },
@@ -288,6 +476,7 @@ static CATALOGO: [PedalSpec; PEDALES] = [
                 max: 5.0,
                 defecto: 0.5,
                 discreto: false,
+                tipos: &[],
                 descripcion: "Rapidez del barrido; lento es hipnótico, rápido es agitado",
             },
             ParamSpec {
@@ -297,6 +486,7 @@ static CATALOGO: [PedalSpec; PEDALES] = [
                 max: 1.0,
                 defecto: 0.7,
                 discreto: false,
+                tipos: &[],
                 descripcion: "Amplitud del barrido",
             },
             ParamSpec {
@@ -306,6 +496,7 @@ static CATALOGO: [PedalSpec; PEDALES] = [
                 max: 0.9,
                 defecto: 0.4,
                 discreto: false,
+                tipos: &[],
                 descripcion: "Resonancia; alto da un silbido intenso y más psicodélico",
             },
             ParamSpec {
@@ -315,6 +506,7 @@ static CATALOGO: [PedalSpec; PEDALES] = [
                 max: 1.0,
                 defecto: 0.5,
                 discreto: false,
+                tipos: &[],
                 descripcion: "Cantidad de efecto",
             },
         ],
@@ -331,6 +523,7 @@ static CATALOGO: [PedalSpec; PEDALES] = [
                 max: 12.0,
                 defecto: 5.0,
                 discreto: false,
+                tipos: &[],
                 descripcion: "Pulsaciones por segundo; 3-6 es el clásico surf",
             },
             ParamSpec {
@@ -340,6 +533,7 @@ static CATALOGO: [PedalSpec; PEDALES] = [
                 max: 1.0,
                 defecto: 0.6,
                 discreto: false,
+                tipos: &[],
                 descripcion: "Qué tanto baja el volumen; 1 llega al silencio en cada pulso",
             },
             ParamSpec {
@@ -349,6 +543,7 @@ static CATALOGO: [PedalSpec; PEDALES] = [
                 max: 1.0,
                 defecto: 0.0,
                 discreto: true,
+                tipos: &[],
                 descripcion: "0 es onda suave (seno), 1 es entrecortado (cuadrada)",
             },
         ],
@@ -359,12 +554,23 @@ static CATALOGO: [PedalSpec; PEDALES] = [
         descripcion: "Repeticiones del sonido; de un eco corto a paisajes largos",
         params: &[
             ParamSpec {
+                clave: "tipo",
+                nombre: "Tipo",
+                min: 0.0,
+                max: 3.0,
+                defecto: 0.0,
+                discreto: true,
+                tipos: &[],
+                descripcion: "0 digital limpio, 1 cinta oscura que ondula, 2 reversa, 3 modulado con chorus",
+            },
+            ParamSpec {
                 clave: "tiempo_ms",
                 nombre: "Tiempo",
                 min: 50.0,
                 max: 1500.0,
                 defecto: 350.0,
                 discreto: false,
+                tipos: &[],
                 descripcion: "Separación entre repeticiones; 80-150 es slapback, 300-600 ambiental",
             },
             ParamSpec {
@@ -374,6 +580,7 @@ static CATALOGO: [PedalSpec; PEDALES] = [
                 max: 0.95,
                 defecto: 0.4,
                 discreto: false,
+                tipos: &[],
                 descripcion: "Cuántas repeticiones; alto deja colas largas que se acumulan",
             },
             ParamSpec {
@@ -383,6 +590,7 @@ static CATALOGO: [PedalSpec; PEDALES] = [
                 max: 1.0,
                 defecto: 0.35,
                 discreto: false,
+                tipos: &[],
                 descripcion: "Volumen de las repeticiones",
             },
             ParamSpec {
@@ -392,6 +600,7 @@ static CATALOGO: [PedalSpec; PEDALES] = [
                 max: 1.0,
                 defecto: 0.0,
                 discreto: true,
+                tipos: &[],
                 descripcion: "1 hace rebotar las repeticiones entre izquierda y derecha, muy espacial",
             },
         ],
@@ -402,12 +611,23 @@ static CATALOGO: [PedalSpec; PEDALES] = [
         descripcion: "Espacio y ambiente alrededor del sonido",
         params: &[
             ParamSpec {
+                clave: "tipo",
+                nombre: "Tipo",
+                min: 0.0,
+                max: 4.0,
+                defecto: 0.0,
+                discreto: true,
+                tipos: &[],
+                descripcion: "0 sala, 1 placa brillante, 2 resorte de surf, 3 shimmer que sube una octava, 4 modulada con chorus",
+            },
+            ParamSpec {
                 clave: "tamano",
                 nombre: "Tamaño",
                 min: 0.0,
                 max: 1.0,
                 defecto: 0.6,
                 discreto: false,
+                tipos: &[],
                 descripcion: "Tamaño del espacio; bajo es un cuarto chico, alto es una catedral",
             },
             ParamSpec {
@@ -417,6 +637,7 @@ static CATALOGO: [PedalSpec; PEDALES] = [
                 max: 1.0,
                 defecto: 0.4,
                 discreto: false,
+                tipos: &[],
                 descripcion: "Absorción de agudos; alto suena cálido y oscuro, bajo brillante",
             },
             ParamSpec {
@@ -426,7 +647,18 @@ static CATALOGO: [PedalSpec; PEDALES] = [
                 max: 1.0,
                 defecto: 0.3,
                 discreto: false,
+                tipos: &[],
                 descripcion: "Cantidad de ambiente; arriba de 0.5 suena lejano y etéreo",
+            },
+            ParamSpec {
+                clave: "brillo",
+                nombre: "Brillo",
+                min: 0.0,
+                max: 1.0,
+                defecto: 0.5,
+                discreto: false,
+                tipos: &[3],
+                descripcion: "Cuánto sube la cola a la octava",
             },
         ],
     },
@@ -529,18 +761,53 @@ pub fn esquema_json() -> serde_json::Value {
     })
 }
 
-pub fn opciones(clave: &str) -> &'static [&'static str] {
-    match clave {
-        "modo" => &["Boost", "Drive", "Metal"],
-        "forma" => &["Seno", "Cuadrada"],
-        "ping_pong" => &["No", "Sí"],
+pub fn opciones(id: PedalId, clave: &str) -> &'static [&'static str] {
+    match (id, clave) {
+        (_, "modo") => &["Boost", "Overdrive", "Crunch", "Distorsión", "Fuzz", "Metal"],
+        (_, "forma") => &["Seno", "Cuadrada"],
+        (_, "ping_pong") => &["No", "Sí"],
+        (PedalId::Octavador, "tipo") => &["Mono", "Poli"],
+        (PedalId::Delay, "tipo") => &["Digital", "Cinta", "Reversa", "Modulado"],
+        (PedalId::Reverb, "tipo") => &["Sala", "Placa", "Resorte", "Shimmer", "Modulada"],
         _ => &[],
     }
 }
 
+pub fn pedal_de(param: &ParamSpec) -> PedalId {
+    catalogo()
+        .iter()
+        .find(|p| p.params.iter().any(|q| std::ptr::eq(q, param)))
+        .map_or(PedalId::Puerta, |p| p.id)
+}
+
+pub fn aplica(param: &ParamSpec, tipo: f32) -> bool {
+    param.tipos.is_empty() || param.tipos.contains(&(tipo.round().max(0.0) as u8))
+}
+
+pub fn tipo_actual(id: PedalId, valores: &BTreeMap<String, f32>) -> f32 {
+    let clave = if id == PedalId::Overdrive { "modo" } else { "tipo" };
+    let defecto = spec(id).params.iter().find(|p| p.clave == clave).map_or(0.0, |p| p.defecto);
+    valores.get(clave).copied().unwrap_or(defecto)
+}
+
+pub fn preparar_preset(preset: &mut Preset) {
+    if preset.version < 2 {
+        if let Some(modo) = preset.pedales.get_mut(&PedalId::Overdrive).and_then(|c| c.valores.get_mut("modo")) {
+            if modo.round() == 2.0 {
+                *modo = 5.0;
+            }
+        }
+    }
+    preset.version = preset.version.max(VERSION_PRESET);
+    validar(&mut preset.pedales);
+}
+
 pub fn formatear_valor(spec: &ParamSpec, valor: f32) -> String {
     let clave = spec.clave;
-    if let Some(nombre) = opciones(clave).get(valor.round().max(0.0) as usize) {
+    if clave.starts_with("intervalo") {
+        return formatear_intervalo(valor.round() as i32);
+    }
+    if let Some(nombre) = opciones(pedal_de(spec), clave).get(valor.round().max(0.0) as usize) {
         return nombre.to_string();
     }
     if clave.ends_with("_db") {
@@ -554,6 +821,56 @@ pub fn formatear_valor(spec: &ParamSpec, valor: f32) -> String {
     } else {
         format!("{:.0} %", valor * 100.0)
     }
+}
+
+fn formatear_intervalo(n: i32) -> String {
+    if n == 0 {
+        return "0 unísono".to_string();
+    }
+    let nombre = match (n.abs(), n.abs() % 12) {
+        (12, _) => "octava ",
+        (24, _) => "2 octavas ",
+        (_, 3) => "3ª menor ",
+        (_, 4) => "3ª mayor ",
+        (_, 5) => "cuarta ",
+        (_, 7) => "quinta ",
+        (_, 8) => "6ª menor ",
+        (_, 9) => "6ª mayor ",
+        _ => "",
+    };
+    format!("{n:+} {nombre}").trim_end().to_string()
+}
+
+pub fn nombre_libre(base: &str, existentes: &[Preset]) -> String {
+    let usado = |n: &str| existentes.iter().any(|p| p.nombre.trim().to_lowercase() == n.to_lowercase());
+    if !usado(base) {
+        return base.to_string();
+    }
+    (2..).map(|k| format!("{base} {k}")).find(|n| !usado(n)).unwrap_or_else(|| base.to_string())
+}
+
+pub fn preset_nuevo(nombre: String, id: String, creado: String) -> Preset {
+    let pedales = catalogo()
+        .iter()
+        .map(|spec| {
+            let valores = spec.params.iter().map(|p| (p.clave.to_string(), p.defecto)).collect();
+            (spec.id, PedalConfig { activo: spec.id == PedalId::Puerta, valores })
+        })
+        .collect();
+    Preset {
+        version: VERSION_PRESET,
+        id,
+        nombre,
+        descripcion: "Hecho a mano".to_string(),
+        peticion_original: String::new(),
+        creado,
+        pedales,
+        gabinete: Default::default(),
+    }
+}
+
+pub fn es_hecho_a_mano(preset: &Preset) -> bool {
+    preset.peticion_original.trim().is_empty()
 }
 
 pub fn slug(nombre: &str) -> String {
@@ -583,7 +900,9 @@ pub fn slug(nombre: &str) -> String {
 
 pub fn leer_preset(ruta: &Path) -> Result<Preset, String> {
     let texto = std::fs::read_to_string(ruta).map_err(|e| format!("{}: {e}", ruta.display()))?;
-    serde_json::from_str(&texto).map_err(|e| format!("{}: {e}", ruta.display()))
+    let mut preset: Preset = serde_json::from_str(&texto).map_err(|e| format!("{}: {e}", ruta.display()))?;
+    preparar_preset(&mut preset);
+    Ok(preset)
 }
 
 pub fn listar_presets(dir: &Path) -> Vec<(PathBuf, Preset)> {

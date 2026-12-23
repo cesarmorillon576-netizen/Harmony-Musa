@@ -7,3 +7,10 @@ edition = "2021"
 version = "0.1.0"
 authors = ["César"]
 license = "MIT"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+

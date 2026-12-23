@@ -313,7 +313,7 @@ impl App {
         ui.painter().text(
             Pos2::new(marco.center().x, marco.top() + 14.0),
             Align2::CENTER_CENTER,
-            espaciado("HARMONY MUSA"),
+            espaciado("ORÁCULO"),
             FontId::proportional(17.0),
             PERGAMINO,
         );
@@ -668,6 +668,7 @@ mod tests {
                 peticion_original: "x".into(),
                 creado: "2026-11-08T00:00:00Z".into(),
                 pedales: BTreeMap::new(),
+                gabinete: Default::default(),
             },
             aviso: None,
             detalle: None,

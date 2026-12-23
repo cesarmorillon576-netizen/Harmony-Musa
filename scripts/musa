@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 raiz="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
-binario="$raiz/target/release/harmony-musa"
+binario="$raiz/target/release/musa"
 if [ ! -x "$binario" ]; then
-    echo "No encuentro $binario; compílalo con: cargo build --release -p musa-app" >&2
+    echo "No encuentro $binario; compílalo con: cargo build --release -p musa-plugin --features standalone --bin musa" >&2
     exit 1
 fi
-cd "$raiz"
-setsid -f "$binario" "$@" >/dev/null 2>>/tmp/harmony-musa-app.log
+command -v pw-jack >/dev/null || { echo "Falta pw-jack (paquete pipewire-jack)" >&2; exit 1; }
+setsid -f pw-jack -p 256 -s 48000 "$binario" -b jack "$@" >/dev/null 2>>/tmp/musa.log

@@ -1,16 +1,20 @@
 use std::num::NonZeroU32;
-use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use std::sync::Arc;
 
 use dsp::Cadena;
+use musa_catalogo::Gabinete;
 use presets::Aplicador;
 
 use nih_plug::prelude::*;
 
+pub mod afinador;
 mod ajustes;
 pub mod dsp;
 mod gui;
 mod iconos;
+mod nuevo;
+pub mod solo;
 pub mod params;
 pub mod presets;
 
@@ -21,6 +25,9 @@ pub struct Estado {
     pub vigente: AtomicI32,
     pub recargas: AtomicU32,
     pub ediciones: AtomicU32,
+    pub afinando: AtomicBool,
+    pub silenciar: AtomicBool,
+    pub escucha: Arc<afinador::Escucha>,
 }
 
 impl Default for Estado {
@@ -30,6 +37,9 @@ impl Default for Estado {
             vigente: AtomicI32::new(-1),
             recargas: AtomicU32::new(0),
             ediciones: AtomicU32::new(0),
+            afinando: AtomicBool::new(false),
+            silenciar: AtomicBool::new(true),
+            escucha: Arc::default(),
         }
     }
 }
@@ -44,7 +54,7 @@ pub fn recargar_presets(params: &MusaParams) {
         Err(_) => return,
     };
     for preset in &mut fusionados {
-        musa_catalogo::validar(&mut preset.pedales);
+        musa_catalogo::preparar_preset(preset);
     }
     let vigentes = params
         .calibracion
@@ -163,7 +173,6 @@ impl Plugin for Musa {
             self.aplicador.invalidar();
         }
         self.cadena.fijar_entrada_db(self.params.entrada.value());
-        self.cadena.fijar_gabinete(self.params.gabinete.value());
         if let (Ok(presets), Ok(compensaciones)) = (
             self.params.presets.try_read(),
             self.params.compensaciones.try_read(),
@@ -176,6 +185,13 @@ impl Plugin for Musa {
                 indice,
                 self.params.modos(),
             );
+            let gabinete = self
+                .aplicador
+                .vigente()
+                .and_then(|i| presets.get(i))
+                .map_or(Gabinete::Guitarra, |p| p.gabinete);
+            self.cadena.fijar_gabinete(gabinete != Gabinete::Apagado);
+            self.cadena.fijar_tipo_gabinete(gabinete == Gabinete::Bajo);
         }
         let vigente = self.aplicador.vigente().map_or(-1, |v| v as i32);
         self.estado.vigente.store(vigente, Ordering::Relaxed);
@@ -186,7 +202,9 @@ impl Plugin for Musa {
         if self.entrada_mono {
             der.copy_from_slice(izq);
         }
-        self.cadena.procesar(izq, der);
+        let afinando = self.estado.afinando.load(Ordering::Relaxed) && self.params.editor_state.is_open();
+        self.cadena.fijar_silencio(afinando && self.estado.silenciar.load(Ordering::Relaxed));
+        self.cadena.procesar_con(izq, der, afinando.then_some(&*self.estado.escucha));
         ProcessStatus::KeepAlive
     }
 }

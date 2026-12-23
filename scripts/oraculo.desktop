@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Oráculo
+GenericName=Oráculo de Harmony Musa
+Comment=Crea presets de Musa con IA local
+Exec=@RAIZ@/scripts/oraculo
+Icon=@HOME@/.local/share/icons/harmony-musa.svg
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+Keywords=oraculo;musa;guitarra;presets;ia;

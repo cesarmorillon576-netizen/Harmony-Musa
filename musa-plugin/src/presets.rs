@@ -2,13 +2,13 @@ use std::path::PathBuf;
 
 use std::collections::BTreeMap;
 
-use musa_catalogo::{PedalId, Preset, ORDEN_CADENA, PEDALES};
+use musa_catalogo::{Gabinete, PedalId, Preset, ORDEN_CADENA, PEDALES};
 
 use crate::dsp::Cadena;
 use crate::params::Modo;
 
-pub const MAXIMO_PRESETS: usize = 32;
-pub const VERSION_CALIBRACION: u32 = 2;
+pub const MAXIMO_PRESETS: usize = 128;
+pub const VERSION_CALIBRACION: u32 = 3;
 
 static VACIO: BTreeMap<String, f32> = BTreeMap::new();
 
@@ -78,6 +78,8 @@ pub fn calibrar(preset: &Preset) -> f32 {
     let mut modos = [Modo::SegunPreset; PEDALES];
     modos[posicion(PedalId::Puerta)] = Modo::Apagado;
     aplicador.actualizar(&mut cadena, std::slice::from_ref(preset), &[0.0], 0, modos);
+    cadena.fijar_gabinete(preset.gabinete != Gabinete::Apagado);
+    cadena.fijar_tipo_gabinete(preset.gabinete == Gabinete::Bajo);
     let entrada = senal_de_calibracion();
     let (mut izq, mut der) = (entrada.clone(), entrada.clone());
     for (a, b) in izq.chunks_mut(512).zip(der.chunks_mut(512)) {
@@ -93,17 +95,27 @@ pub fn calibrar(preset: &Preset) -> f32 {
 }
 
 pub fn calibrar_todos(presets: &[Preset], previos: &[Preset], compensaciones: &[f32]) -> Vec<f32> {
-    presets
+    let conocida = |p: &Preset| {
+        previos
+            .iter()
+            .zip(compensaciones)
+            .find(|(q, _)| q.id == p.id && q.pedales == p.pedales && q.gabinete == p.gabinete)
+            .map(|(_, c)| *c)
+    };
+    let mut niveles: Vec<Option<f32>> = presets.iter().map(conocida).collect();
+    let mut faltan: Vec<(&Preset, &mut Option<f32>)> = presets
         .iter()
-        .map(|p| {
-            previos
-                .iter()
-                .zip(compensaciones)
-                .find(|(q, _)| q.id == p.id && q.pedales == p.pedales)
-                .map(|(_, c)| *c)
-                .unwrap_or_else(|| calibrar(p))
-        })
-        .collect()
+        .zip(niveles.iter_mut())
+        .filter(|(_, n)| n.is_none())
+        .collect();
+    let hilos = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let porcion = faltan.len().div_ceil(hilos).max(1);
+    std::thread::scope(|s| {
+        for grupo in faltan.chunks_mut(porcion) {
+            s.spawn(move || grupo.iter_mut().for_each(|(p, n)| **n = Some(calibrar(p))));
+        }
+    });
+    niveles.into_iter().map(|n| n.unwrap_or(0.0)).collect()
 }
 
 fn posicion(id: PedalId) -> usize {
@@ -232,7 +244,16 @@ mod tests {
             peticion_original: String::new(),
             creado: creado.to_string(),
             pedales,
+            gabinete: Default::default(),
         }
+    }
+
+    #[test]
+    fn fusionar_conserva_hasta_128_presets() {
+        let en_disco: Vec<Preset> = (0..130).map(|k| preset(&format!("p{k:03}"), &format!("{k:03}"), &[])).collect();
+        let lista = fusionar(&[], &en_disco);
+        assert_eq!(lista.len(), 128);
+        assert_eq!(lista[0].id, "p000");
     }
 
     fn ids(presets: &[Preset]) -> Vec<&str> {
@@ -276,22 +297,6 @@ mod tests {
         let nuevo = preset("b", "2026-11-02T00:00:00Z", &[(PedalId::Reverb, 0.9)]);
         let resultado = fusionar(&[viejo], &[nuevo.clone()]);
         assert_eq!(resultado, vec![nuevo]);
-    }
-
-    #[test]
-    fn tope_32() {
-        let disco: Vec<Preset> = (0..40)
-            .map(|i| {
-                preset(
-                    &format!("p{i:02}"),
-                    &format!("2026-11-01T00:00:{i:02}Z"),
-                    &[],
-                )
-            })
-            .collect();
-        let resultado = fusionar(&[], &disco);
-        assert_eq!(resultado.len(), MAXIMO_PRESETS);
-        assert_eq!(resultado[0].id, "p00");
     }
 
     #[test]
@@ -547,5 +552,15 @@ mod tests {
                 despues - referencia
             );
         }
+    }
+
+    #[test]
+    fn la_calibracion_usa_el_gabinete_del_preset() {
+        let guitarra = preset("a", "2026", &[]);
+        let mut apagado = guitarra.clone();
+        apagado.gabinete = musa_catalogo::Gabinete::Apagado;
+        assert!((calibrar(&guitarra) - calibrar(&apagado)).abs() > 0.3);
+        let niveles = calibrar_todos(std::slice::from_ref(&apagado), std::slice::from_ref(&guitarra), &[99.0]);
+        assert_eq!(niveles, vec![calibrar(&apagado)]);
     }
 }

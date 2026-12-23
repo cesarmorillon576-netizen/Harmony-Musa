@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+raiz="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+binario="$raiz/target/release/harmony-musa"
+if [ ! -x "$binario" ]; then
+    echo "No encuentro $binario; compílalo con: cargo build --release -p musa-app" >&2
+    exit 1
+fi
+cd "$raiz"
+setsid -f "$binario" "$@" >/dev/null 2>>/tmp/oraculo.log
