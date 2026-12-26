@@ -6,19 +6,21 @@ use crate::iconos;
 use crate::presets::MAXIMO_PRESETS;
 
 pub fn crear(dir: &Path, existentes: &[Preset]) -> Result<(PathBuf, Preset), String> {
+    let creado = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    agregar(dir, preset_nuevo("Mi sonido".into(), uuid::Uuid::new_v4().to_string(), creado), existentes)
+}
+
+pub fn agregar(dir: &Path, mut preset: Preset, existentes: &[Preset]) -> Result<(PathBuf, Preset), String> {
     if existentes.len() >= MAXIMO_PRESETS {
         return Err(format!("Llegaste al límite de {MAXIMO_PRESETS} presets"));
     }
-    let nombre = nombre_libre("Mi sonido", existentes);
-    let id = uuid::Uuid::new_v4().to_string();
-    let creado = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-    let base = slug(&nombre);
+    preset.nombre = nombre_libre(&preset.nombre, existentes);
+    let base = slug(&preset.nombre);
     let mut carpeta = dir.join(&base);
     if carpeta.exists() {
-        let sufijo: String = id.chars().take(8).collect();
+        let sufijo: String = preset.id.chars().take(8).collect();
         carpeta = dir.join(format!("{base}-{sufijo}"));
     }
-    let preset = preset_nuevo(nombre, id, creado);
     musa_catalogo::escribir_preset_atomico(&carpeta, &preset).map_err(|e| format!("No se pudo crear el preset: {e}"))?;
     iconos::guardar(&carpeta, &preset.nombre)?;
     Ok((carpeta, preset))

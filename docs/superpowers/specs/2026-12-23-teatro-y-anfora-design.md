@@ -38,10 +38,27 @@ Cada pedal publica un pulso por bloque de audio, sin asignar memoria ni bloquear
 - Las gradas muestran el volumen de entrada, con la marca del pico.
 - Tras unos segundos de silencio aparece la lira en el escenario.
 - Un pedal apagado queda quieto.
-- En silencio la ventana dibuja menos cuadros por segundo.
+- La biblioteca de ventanas dibuja siempre a la velocidad de la pantalla, así que el ahorro en silencio queda fuera.
 
 ## Límites
 
 - El sonido no cambia: las huellas de las pruebas siguen iguales.
 - El costo extra en el hilo de audio es menor a 1 % de un núcleo.
 - La versión oscura queda para después.
+
+## Segunda etapa: el Oráculo dentro de Musa
+
+- El ícono + ofrece dos caminos: a mano o al Oráculo. La aplicación separada se retira cuando este funcione.
+- Al pedir un sonido, el escenario se llena de humo y el ánfora se pinta con los pedales elegidos.
+- El ícono del preset lo dibuja Musa. Pintarlo con FastSD queda pendiente. Sin voz.
+- El modelo llena una receta corta (estilo, distorsión, espacio, brillo, nombre) y Musa la convierte en valores de pedal.
+- El trabajo corre fuera del hilo de la ventana y del de audio.
+
+## Configuración
+
+Un engrane en la barra de arriba abre la configuración en la zona de las perillas.
+
+- **Audio:** entrada y salida, solo en Musa sin DAW.
+- **Oráculo:** detecta Ollama (instalado, encendido, modelos), LM Studio en el puerto 1234 y llama.cpp en el 8080. Se elige el modelo de la lista y se prueba con un botón.
+- Si Ollama está apagado se enciende al usarlo y se apaga al terminar, solo si lo encendió Musa.
+- Sin IA local se usa una API key, si la hay. Si tampoco, se dice en una línea y lo demás sigue funcionando.

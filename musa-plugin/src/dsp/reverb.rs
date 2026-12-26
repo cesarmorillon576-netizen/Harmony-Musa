@@ -344,11 +344,13 @@ pub struct Reverb {
     modulada: Modulada,
     tipo: Tipo,
     previo: Tipo,
+    pedido: Tipo,
     fundido: Rampa,
     tamano: Rampa,
     amortiguacion: Rampa,
     mezcla: Rampa,
     brillo: Rampa,
+    cola: f32,
 }
 
 impl Default for Reverb {
@@ -363,11 +365,13 @@ impl Default for Reverb {
             modulada: Modulada::default(),
             tipo: Tipo::Sala,
             previo: Tipo::Sala,
+            pedido: Tipo::Sala,
             fundido,
             tamano: Rampa::nueva(50.0),
             amortiguacion: Rampa::nueva(50.0),
             mezcla: Rampa::nueva(30.0),
             brillo: Rampa::nueva(50.0),
+            cola: 0.0,
         }
     }
 }
@@ -402,7 +406,7 @@ impl Reverb {
                 sh.granos.escribir(0.5 * (salida[0] + salida[1]));
                 let subida = sh.granos.leer(&mut sh.cabeza, OCTAVA);
                 sh.granos.avanzar();
-                sh.vuelta = (subida * 0.6 * brillo * (1.0 - 0.85 * tamano)).tanh();
+                sh.vuelta = (subida * brillo * (0.72 - 0.54 * tamano)).tanh();
                 salida
             }
             Tipo::Modulada => {
@@ -421,6 +425,18 @@ impl Reverb {
                 m.fase = (m.fase + CHORUS_HZ / m.fs).fract();
                 salida
             }
+        }
+    }
+}
+
+impl Reverb {
+    fn cambiar_tipo(&mut self) {
+        if self.pedido != self.tipo && self.fundido.estable() {
+            self.previo = self.tipo;
+            self.tipo = self.pedido;
+            self.limpiar(self.tipo);
+            self.fundido.fijar(0.0);
+            self.fundido.objetivo(1.0);
         }
     }
 }
@@ -450,6 +466,7 @@ impl Pedal for Reverb {
         for rampa in [&mut self.tamano, &mut self.amortiguacion, &mut self.mezcla, &mut self.brillo] {
             rampa.saltar();
         }
+        self.tipo = self.pedido;
         self.previo = self.tipo;
         self.fundido.fijar(1.0);
     }
@@ -463,17 +480,13 @@ impl Pedal for Reverb {
             .objetivo(valor(valores, "mezcla", 0.3).clamp(0.0, 1.0));
         self.brillo
             .objetivo(valor(valores, "brillo", 0.5).clamp(0.0, 1.0));
-        let tipo = Tipo::desde(valor(valores, "tipo", 0.0));
-        if tipo != self.tipo {
-            self.previo = self.tipo;
-            self.tipo = tipo;
-            self.limpiar(tipo);
-            self.fundido.fijar(0.0);
-            self.fundido.objetivo(1.0);
-        }
+        self.pedido = Tipo::desde(valor(valores, "tipo", 0.0));
+        self.cambiar_tipo();
     }
 
     fn procesar(&mut self, izq: &mut [f32], der: &mut [f32]) {
+        self.cambiar_tipo();
+        self.cola = 0.0;
         for (l, r) in izq.iter_mut().zip(der.iter_mut()) {
             let tamano = self.tamano.siguiente();
             let amortiguacion = self.amortiguacion.siguiente();
@@ -488,9 +501,14 @@ impl Pedal for Reverb {
                     mojado[canal] = viejo[canal] + (mojado[canal] - viejo[canal]) * m;
                 }
             }
+            self.cola = self.cola.max(mojado[0].abs()).max(mojado[1].abs());
             *l = *l * (1.0 - mezcla) + mojado[0] * mezcla;
             *r = *r * (1.0 - mezcla) + mojado[1] * mezcla;
         }
+    }
+
+    fn pulso(&self) -> [f32; 3] {
+        [self.cola, 0.0, 0.0]
     }
 }
 

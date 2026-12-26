@@ -4,11 +4,12 @@ use std::collections::BTreeMap;
 
 use musa_catalogo::{Gabinete, PedalId, Preset, ORDEN_CADENA, PEDALES};
 
+use crate::dsp::biquad::{Biquad, Forma};
 use crate::dsp::Cadena;
 use crate::params::Modo;
 
 pub const MAXIMO_PRESETS: usize = 128;
-pub const VERSION_CALIBRACION: u32 = 3;
+pub const VERSION_CALIBRACION: u32 = 5;
 
 static VACIO: BTreeMap<String, f32> = BTreeMap::new();
 
@@ -25,10 +26,13 @@ pub fn dir_presets() -> PathBuf {
     base.join("musa/presets")
 }
 
-pub fn fusionar(guardados: &[Preset], en_disco: &[Preset]) -> Vec<Preset> {
+pub fn fusionar(guardados: &[Preset], en_disco: &[Preset], conservar_borrados: bool) -> Vec<Preset> {
     let mut resultado: Vec<Preset> = guardados
         .iter()
-        .map(|g| en_disco.iter().find(|d| d.id == g.id).unwrap_or(g).clone())
+        .filter_map(|g| {
+            let nuevo = en_disco.iter().find(|d| d.id == g.id);
+            nuevo.or(conservar_borrados.then_some(g)).cloned()
+        })
         .collect();
     let mut nuevos: Vec<&Preset> = en_disco
         .iter()
@@ -48,27 +52,45 @@ pub fn etiqueta_preset(presets: &[Preset], indice: i32) -> String {
         .unwrap_or_else(|| format!("{} · vacío", indice + 1))
 }
 
-const NIVEL_CALIBRACION_DB: f32 = -18.0;
+const PICO_CALIBRACION_DB: f32 = -12.0;
+const SONORIDAD_META: f32 = -16.0;
+const HOLGURA_CALIBRACION_DB: f32 = 24.0;
+const COMPENSACION_MAXIMA_DB: f32 = 20.0;
 const FS_CALIBRACION: f32 = 48_000.0;
+const GOLPE_CALIBRACION: usize = 12_000;
 
-fn senal_de_calibracion() -> Vec<f32> {
-    let fs = FS_CALIBRACION;
-    (0..(fs * 1.5) as usize)
-        .map(|i| {
-            let t = i as f32 / fs;
-            let decae = (-4.0 * (t % 0.75)).exp() * 10f32.powf(NIVEL_CALIBRACION_DB / 20.0);
-            decae
-                * [196.0f32, 246.9, 293.7]
+fn senal_de_calibracion(octava: f32) -> Vec<f32> {
+    let mut senal: Vec<f32> = [&[110.0f32, 164.8, 220.0][..], &[82.4], &[146.8], &[196.0], &[82.4, 123.5, 164.8], &[110.0], &[246.9], &[329.6]]
+        .iter()
+        .flat_map(|notas| {
+            (0..GOLPE_CALIBRACION).map(move |i| {
+                let t = i as f32 / FS_CALIBRACION;
+                let suma: f32 = notas
                     .iter()
-                    .map(|f| (std::f32::consts::TAU * f * t).sin())
-                    .sum::<f32>()
-                / 3.0
+                    .flat_map(|hz| (1..=8).map(move |h| (hz * octava * h as f32, h as f32)))
+                    .map(|(hz, h)| (-t * (1.0 + 0.5 * h)).exp() / h * (std::f32::consts::TAU * hz * t + h).sin())
+                    .sum();
+                suma * (t / 0.002).min(1.0) / (notas.len() as f32).sqrt()
+            })
         })
-        .collect()
+        .collect();
+    let pico = senal.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+    let escala = crate::dsp::db_a_ganancia(PICO_CALIBRACION_DB) / pico;
+    senal.iter_mut().for_each(|x| *x *= escala);
+    senal
 }
 
-fn potencia(s: &[f32]) -> f32 {
-    s.iter().map(|x| x * x).sum::<f32>() / s.len().max(1) as f32
+fn sonoridad(izq: &[f32], der: &[f32], fs: f32) -> f32 {
+    let energia: f32 = [izq, der]
+        .iter()
+        .map(|canal| {
+            let (mut agudos, mut graves) = (Biquad::default(), Biquad::default());
+            agudos.configurar(Forma::EstanteAlto, 1_500.0, fs, 4.0);
+            graves.configurar(Forma::PasaAltos(0.5), 38.0, fs, 0.0);
+            canal.iter().map(|x| graves.procesar(agudos.procesar(*x)).powi(2)).sum::<f32>() / canal.len().max(1) as f32
+        })
+        .sum();
+    10.0 * (energia + 1e-12).log10() - 0.7
 }
 
 pub fn calibrar(preset: &Preset) -> f32 {
@@ -77,21 +99,20 @@ pub fn calibrar(preset: &Preset) -> f32 {
     let mut aplicador = Aplicador::default();
     let mut modos = [Modo::SegunPreset; PEDALES];
     modos[posicion(PedalId::Puerta)] = Modo::Apagado;
-    aplicador.actualizar(&mut cadena, std::slice::from_ref(preset), &[0.0], 0, modos);
+    aplicador.actualizar(&mut cadena, std::slice::from_ref(preset), &[-HOLGURA_CALIBRACION_DB], 0, modos);
     cadena.fijar_gabinete(preset.gabinete != Gabinete::Apagado);
     cadena.fijar_tipo_gabinete(preset.gabinete == Gabinete::Bajo);
-    let entrada = senal_de_calibracion();
-    let (mut izq, mut der) = (entrada.clone(), entrada.clone());
+    let entrada = senal_de_calibracion(if preset.gabinete == Gabinete::Bajo { 0.5 } else { 1.0 });
+    let (mut izq, mut der) = (entrada.clone(), entrada);
     for (a, b) in izq.chunks_mut(512).zip(der.chunks_mut(512)) {
         cadena.procesar(a, b);
     }
-    let mitad = entrada.len() / 3;
-    let salida = 0.5 * (potencia(&izq[mitad..]) + potencia(&der[mitad..]));
-    let original = potencia(&entrada[mitad..]);
-    if salida <= 1e-12 {
+    let desde = 2 * GOLPE_CALIBRACION;
+    let medida = sonoridad(&izq[desde..], &der[desde..], FS_CALIBRACION) + HOLGURA_CALIBRACION_DB;
+    if medida < -80.0 {
         return 0.0;
     }
-    (10.0 * (original / salida).log10()).clamp(-40.0, 12.0)
+    (SONORIDAD_META - medida).clamp(-40.0, COMPENSACION_MAXIMA_DB)
 }
 
 pub fn calibrar_todos(presets: &[Preset], previos: &[Preset], compensaciones: &[f32]) -> Vec<f32> {
@@ -251,7 +272,7 @@ mod tests {
     #[test]
     fn fusionar_conserva_hasta_128_presets() {
         let en_disco: Vec<Preset> = (0..130).map(|k| preset(&format!("p{k:03}"), &format!("{k:03}"), &[])).collect();
-        let lista = fusionar(&[], &en_disco);
+        let lista = fusionar(&[], &en_disco, true);
         assert_eq!(lista.len(), 128);
         assert_eq!(lista[0].id, "p000");
     }
@@ -271,7 +292,7 @@ mod tests {
         let a = preset("a", "2026-11-01T00:00:00Z", &[]);
         let b = preset("b", "2026-11-02T00:00:00Z", &[]);
         let c = preset("c", "2026-11-03T00:00:00Z", &[]);
-        let resultado = fusionar(&[a.clone(), b.clone()], &[b, c, a]);
+        let resultado = fusionar(&[a.clone(), b.clone()], &[b, c, a], true);
         assert_eq!(ids(&resultado), ["a", "b", "c"]);
     }
 
@@ -279,14 +300,14 @@ mod tests {
     fn nuevos_ordenados_por_fecha() {
         let x = preset("x", "2026-11-05T00:00:00Z", &[]);
         let y = preset("y", "2026-11-04T00:00:00Z", &[]);
-        assert_eq!(ids(&fusionar(&[], &[x, y])), ["y", "x"]);
+        assert_eq!(ids(&fusionar(&[], &[x, y], true)), ["y", "x"]);
     }
 
     #[test]
     fn borrado_en_disco_se_conserva() {
         let a = preset("a", "2026-11-01T00:00:00Z", &[]);
         let b = preset("b", "2026-11-02T00:00:00Z", &[]);
-        let resultado = fusionar(&[a.clone(), b.clone()], &[b]);
+        let resultado = fusionar(&[a.clone(), b.clone()], &[b], true);
         assert_eq!(ids(&resultado), ["a", "b"]);
         assert_eq!(resultado[0], a);
     }
@@ -295,7 +316,7 @@ mod tests {
     fn contenido_actualizado() {
         let viejo = preset("b", "2026-11-02T00:00:00Z", &[(PedalId::Reverb, 0.2)]);
         let nuevo = preset("b", "2026-11-02T00:00:00Z", &[(PedalId::Reverb, 0.9)]);
-        let resultado = fusionar(&[viejo], &[nuevo.clone()]);
+        let resultado = fusionar(&[viejo], &[nuevo.clone()], true);
         assert_eq!(resultado, vec![nuevo]);
     }
 
@@ -517,16 +538,15 @@ mod tests {
         }
 
         #[test]
-        fn calibracion_iguala_el_volumen() {
-            let entrada = rasgueos(-18.0, 3.0, FS);
-            for p in [ambiente(), distorsion(), limpio()] {
-                let salida = tocar(&[p.clone()], &[], &entrada);
-                let diferencia = rms_db(&salida[48_000..]) - rms_db(&entrada[48_000..]);
-                assert!(
-                    diferencia.abs() < 1.5,
-                    "{} cambia el volumen {diferencia} dB",
-                    p.id
-                );
+        fn limpios_y_distorsion_suenan_igual_de_fuerte() {
+            for (pico_db, tolerancia) in [(-18.0, 7.5), (-12.0, 1.5), (-6.0, 7.5)] {
+                let escala = crate::dsp::db_a_ganancia(pico_db - PICO_CALIBRACION_DB);
+                let entrada: Vec<f32> = senal_de_calibracion(1.0).repeat(2).iter().map(|x| x * escala).collect();
+                for p in [ambiente(), distorsion(), limpio()] {
+                    let salida = tocar(std::slice::from_ref(&p), &[], &entrada);
+                    let nivel = sonoridad(&salida[96_000..], &salida[96_000..], FS);
+                    assert!((nivel - SONORIDAD_META).abs() < tolerancia, "{} con picos de {pico_db} dB: {nivel:.1}", p.id);
+                }
             }
         }
 
@@ -545,7 +565,8 @@ mod tests {
             let entrada = rasgueos(-18.0, 4.0, FS);
             let salida = tocar(&[distorsion(), limpio()], &[(96_000, 1)], &entrada);
             let despues = rms_db(&salida[96_000 + 4_800..96_000 + 24_000]);
-            let referencia = rms_db(&entrada[96_000 + 4_800..96_000 + 24_000]);
+            let siempre_limpio = tocar(&[limpio()], &[], &entrada);
+            let referencia = rms_db(&siempre_limpio[96_000 + 4_800..96_000 + 24_000]);
             assert!(
                 (despues - referencia).abs() < 3.0,
                 "tras regresar suena {} dB",
@@ -557,10 +578,19 @@ mod tests {
     #[test]
     fn la_calibracion_usa_el_gabinete_del_preset() {
         let guitarra = preset("a", "2026", &[]);
-        let mut apagado = guitarra.clone();
-        apagado.gabinete = musa_catalogo::Gabinete::Apagado;
-        assert!((calibrar(&guitarra) - calibrar(&apagado)).abs() > 0.3);
-        let niveles = calibrar_todos(std::slice::from_ref(&apagado), std::slice::from_ref(&guitarra), &[99.0]);
-        assert_eq!(niveles, vec![calibrar(&apagado)]);
+        let mut bajo = guitarra.clone();
+        bajo.gabinete = musa_catalogo::Gabinete::Bajo;
+        assert!((calibrar(&guitarra) - calibrar(&bajo)).abs() > 0.3);
+        let niveles = calibrar_todos(std::slice::from_ref(&bajo), std::slice::from_ref(&guitarra), &[99.0]);
+        assert_eq!(niveles, vec![calibrar(&bajo)]);
+    }
+
+    #[test]
+    fn sin_daw_lo_borrado_del_disco_desaparece() {
+        let (a, b, c) = (preset("a", "1", &[]), preset("b", "2", &[]), preset("c", "3", &[]));
+        let ids = |v: Vec<Preset>| v.into_iter().map(|p| p.id).collect::<Vec<_>>();
+        let guardados = [a.clone(), b, c.clone()];
+        assert_eq!(ids(fusionar(&guardados, &[a.clone(), c.clone()], true)), ["a", "b", "c"]);
+        assert_eq!(ids(fusionar(&guardados, &[a, c], false)), ["a", "c"]);
     }
 }

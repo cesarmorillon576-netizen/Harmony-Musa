@@ -41,6 +41,7 @@ pub struct Delay {
     ping_pong: bool,
     tipo: Tipo,
     previo: Tipo,
+    pedido: Tipo,
     fundido: Rampa,
     fase_wow: f32,
     fase_flutter: f32,
@@ -50,6 +51,7 @@ pub struct Delay {
     coef_cinta: f32,
     coef_modulado: f32,
     posicion_reversa: f32,
+    eco: f32,
 }
 
 impl Default for Delay {
@@ -66,6 +68,7 @@ impl Default for Delay {
             ping_pong: false,
             tipo: Tipo::Digital,
             previo: Tipo::Digital,
+            pedido: Tipo::Digital,
             fundido,
             fase_wow: 0.0,
             fase_flutter: 0.0,
@@ -75,6 +78,7 @@ impl Default for Delay {
             coef_cinta: 0.0,
             coef_modulado: 0.0,
             posicion_reversa: 0.0,
+            eco: 0.0,
         }
     }
 }
@@ -131,6 +135,17 @@ impl Delay {
     }
 }
 
+impl Delay {
+    fn cambiar_tipo(&mut self) {
+        if self.pedido != self.tipo && self.fundido.estable() {
+            self.previo = self.tipo;
+            self.tipo = self.pedido;
+            self.fundido.fijar(0.0);
+            self.fundido.objetivo(1.0);
+        }
+    }
+}
+
 impl Pedal for Delay {
     fn preparar(&mut self, frecuencia: f32, _max_bloque: usize) {
         self.fs = frecuencia;
@@ -151,6 +166,7 @@ impl Pedal for Delay {
         for rampa in [&mut self.tiempo, &mut self.realimentacion, &mut self.mezcla] {
             rampa.saltar();
         }
+        self.tipo = self.pedido;
         self.previo = self.tipo;
         self.fundido.fijar(1.0);
         self.filtro_cinta = [0.0; 2];
@@ -166,18 +182,15 @@ impl Pedal for Delay {
         self.mezcla
             .objetivo(valor(valores, "mezcla", 0.35).clamp(0.0, 1.0));
         self.ping_pong = valor(valores, "ping_pong", 0.0) >= 0.5;
-        let tipo = Tipo::desde(valor(valores, "tipo", 0.0));
-        if tipo != self.tipo {
-            self.previo = self.tipo;
-            self.tipo = tipo;
-            self.fundido.fijar(0.0);
-            self.fundido.objetivo(1.0);
-        }
+        self.pedido = Tipo::desde(valor(valores, "tipo", 0.0));
+        self.cambiar_tipo();
     }
 
     fn procesar(&mut self, izq: &mut [f32], der: &mut [f32]) {
+        self.cambiar_tipo();
         let largo = self.lineas[0].len();
         let ms_a_muestras = self.fs / 1000.0;
+        self.eco = 0.0;
         for (l, r) in izq.iter_mut().zip(der.iter_mut()) {
             let retardo = self.tiempo.siguiente() * ms_a_muestras;
             let realimentacion = self.realimentacion.siguiente();
@@ -192,6 +205,7 @@ impl Pedal for Delay {
                 self.lineas[0][self.escritura] = *l + vuelta_izq * realimentacion;
                 self.lineas[1][self.escritura] = *r + vuelta_der * realimentacion;
             }
+            self.eco = self.eco.max(eco_izq.abs()).max(eco_der.abs());
             *l += eco_izq * mezcla;
             *r += eco_der * mezcla;
             self.escritura = (self.escritura + 1) % largo;
@@ -200,6 +214,10 @@ impl Pedal for Delay {
             self.fase_modulacion = (self.fase_modulacion + MODULACION_HZ / self.fs).fract();
             self.posicion_reversa = (self.posicion_reversa + 1.0) % retardo.max(1.0);
         }
+    }
+
+    fn pulso(&self) -> [f32; 3] {
+        [self.eco, self.tiempo.actual() / 1000.0, self.realimentacion.actual()]
     }
 }
 
@@ -421,5 +439,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn dos_cambios_de_tipo_seguidos_no_truenan() {
+        let nota = cuerda(220.0, 0.5, 0.0, 24_000, 48_000.0);
+        let pasar = |cambios: &[(usize, f32)]| {
+            let mut pedal = Delay::default();
+            let valores = |tipo: f32| [("tiempo_ms", 80.0), ("mezcla", 0.85), ("realimentacion", 0.4), ("tipo", tipo)];
+            listo(&mut pedal, 48_000.0, &valores(0.0));
+            let (mut izq, mut der) = (nota.clone(), nota.clone());
+            for (n, (a, b)) in izq.chunks_mut(48).zip(der.chunks_mut(48)).enumerate() {
+                if let Some((_, tipo)) = cambios.iter().find(|(k, _)| *k == n) {
+                    pedal.aplicar(&valores(*tipo).iter().map(|(k, v)| (k.to_string(), *v)).collect());
+                }
+                pedal.procesar(a, b);
+            }
+            izq.windows(2).skip(12_000).map(|p| (p[1] - p[0]).abs()).fold(0.0, f32::max)
+        };
+        let (uno, dos) = (pasar(&[(259, 2.0)]), pasar(&[(259, 2.0), (260, 1.0)]));
+        assert!(dos < uno * 1.5, "con dos cambios saltó {dos:.3}, con uno {uno:.3}");
+    }
 }
-

@@ -13,6 +13,7 @@ use super::gabinete::Gabinete;
 use super::octavador::Octavador;
 use super::overdrive::Overdrive;
 use super::phaser::Phaser;
+use super::pulsos::{Oido, Pulsos};
 use super::puerta::Puerta;
 use super::reverb::Reverb;
 use super::tremolo::Tremolo;
@@ -23,6 +24,7 @@ const MEMORIA_LADO_S: f32 = 0.3;
 const ENERGIA_MINIMA_LADO: f32 = 1e-7;
 const ENTRA_LADO: f32 = 10.0;
 const SALE_LADO: f32 = 4.0;
+const ENTRADA_MAXIMA: f32 = 16.0;
 const TECHO: f32 = 0.95;
 const SOSTEN_LIMITE_MS: f32 = 25.0;
 const RELEASE_LIMITE_MS: f32 = 150.0;
@@ -82,10 +84,12 @@ pub struct Cadena {
     seco_izq: Vec<f32>,
     seco_der: Vec<f32>,
     ganancia_entrada: Rampa,
+    ganancia_salida: Rampa,
     compensacion: Compensacion,
     limitador: Limitador,
     lado: Lado,
     volumen: Rampa,
+    oido: Oido,
 }
 
 const BAJADA_MS: f32 = 5.0;
@@ -240,10 +244,12 @@ impl Cadena {
             seco_izq: Vec::new(),
             seco_der: Vec::new(),
             ganancia_entrada: Self::rampa_unitaria(),
+            ganancia_salida: Self::rampa_unitaria(),
             compensacion: Compensacion::nueva(),
             limitador: Limitador::nuevo(),
             lado: Lado::nuevo(),
             volumen: Self::rampa_unitaria(),
+            oido: Oido::default(),
         }
     }
 
@@ -280,10 +286,13 @@ impl Cadena {
         self.seco_der = vec![0.0; max_bloque];
         self.ganancia_entrada.preparar(frecuencia);
         self.ganancia_entrada.saltar();
+        self.ganancia_salida.preparar(frecuencia);
+        self.ganancia_salida.saltar();
         self.compensacion.preparar(frecuencia);
         self.limitador.preparar(frecuencia);
         self.lado.preparar(frecuencia);
         self.volumen.preparar(frecuencia);
+        self.oido.preparar(frecuencia);
         for eslabon in self.eslabones.iter_mut().chain([&mut self.gabinete]) {
             eslabon.pedal.preparar(frecuencia, max_bloque);
             eslabon.mezcla.preparar(frecuencia);
@@ -305,8 +314,21 @@ impl Cadena {
         self.compensacion.objetivo_db = db;
     }
 
+    pub fn publicar(&self, pulsos: &Pulsos) {
+        self.oido.publicar(pulsos);
+        for (k, eslabon) in self.eslabones.iter().enumerate() {
+            let quieto = eslabon.mezcla.estable() && eslabon.mezcla.actual() == 0.0;
+            pulsos.publicar_pedal(k, if quieto { [0.0; 3] } else { eslabon.pedal.pulso() });
+        }
+    }
+
     pub fn fijar_silencio(&mut self, silencio: bool) {
         self.volumen.objetivo(if silencio { 0.0 } else { 1.0 });
+    }
+
+    pub fn fijar_salida_db(&mut self, db: f32) {
+        let mudo = db <= crate::params::SALIDA_MINIMA_DB;
+        self.ganancia_salida.objetivo(if mudo { 0.0 } else { super::db_a_ganancia(db) });
     }
 
     pub fn fijar_entrada_db(&mut self, db: f32) {
@@ -330,6 +352,8 @@ impl Cadena {
         for eslabon in self.eslabones.iter_mut().chain([&mut self.gabinete]) {
             eslabon.pedal.reiniciar();
         }
+        self.limitador.ganancia = 1.0;
+        self.limitador.sosten = 0;
     }
 
     pub fn procesar(&mut self, izq: &mut [f32], der: &mut [f32]) {
@@ -337,6 +361,9 @@ impl Cadena {
     }
 
     pub fn procesar_con(&mut self, izq: &mut [f32], der: &mut [f32], escucha: Option<&Escucha>) {
+        for x in izq.iter_mut().chain(der.iter_mut()) {
+            *x = if x.is_finite() { x.clamp(-ENTRADA_MAXIMA, ENTRADA_MAXIMA) } else { 0.0 };
+        }
         let n = izq.len().min(der.len());
         for inicio in (0..n).step_by(self.seco_izq.len().max(1)) {
             let fin = (inicio + self.seco_izq.len().max(1)).min(n);
@@ -346,7 +373,7 @@ impl Cadena {
 
     fn salida(&mut self, izq: &mut [f32], der: &mut [f32]) {
         for (l, r) in izq.iter_mut().zip(der.iter_mut()) {
-            let g = self.compensacion.siguiente();
+            let g = self.compensacion.siguiente() * self.ganancia_salida.siguiente();
             let (x, y) = (*l * g, *r * g);
             let limite = self.limitador.siguiente(x.abs().max(y.abs()));
             let volumen = self.volumen.siguiente();
@@ -369,6 +396,7 @@ impl Cadena {
             izq[i] = mono;
             der[i] = mono;
         }
+        self.oido.escuchar(izq);
         let (seco_izq, seco_der) = (&mut self.seco_izq[..n], &mut self.seco_der[..n]);
         let tras_eq = posicion(PedalId::Eq);
         for (k, eslabon) in self.eslabones.iter_mut().enumerate() {
@@ -723,5 +751,92 @@ mod tests {
         assert!(izq[4_800..].iter().all(|x| *x == 0.0));
         let hz = crate::afinador::detectar(&escucha.ultimas(FS), FS).unwrap();
         assert!((hz - 110.0).abs() < 0.1, "{hz}");
+    }
+
+    #[test]
+    fn los_pulsos_cuentan_lo_que_hace_cada_pedal() {
+        let mut cadena = cadena_con(&[
+            (PedalId::Puerta, &[("umbral_db", -50.0)]),
+            (PedalId::Compresor, &[("umbral_db", -30.0), ("ratio", 8.0)]),
+            (PedalId::Overdrive, &[("ganancia_db", 30.0)]),
+            (PedalId::Delay, &[("tiempo_ms", 200.0), ("mezcla", 0.5)]),
+            (PedalId::Reverb, &[("mezcla", 0.5)]),
+        ]);
+        let pulsos = Pulsos::default();
+        let leer = |id: PedalId| pulsos.pedal(posicion(id));
+        pasar(&mut cadena, &vec![0.0; 48_000]);
+        cadena.publicar(&pulsos);
+        assert!(leer(PedalId::Puerta)[0] < 0.01);
+        assert_eq!((leer(PedalId::Overdrive)[0], leer(PedalId::Compresor)[0]), (0.0, 0.0));
+        pasar(&mut cadena, &seno(196.0, 0.4, 48_000, FS));
+        cadena.publicar(&pulsos);
+        assert!(leer(PedalId::Puerta)[0] > 0.9);
+        assert!(leer(PedalId::Overdrive)[0] > 0.7);
+        assert!(leer(PedalId::Compresor)[0] > 3.0);
+        assert!(leer(PedalId::Delay)[0] > 0.05 && (leer(PedalId::Delay)[1] - 0.2).abs() < 1e-3);
+        assert!(leer(PedalId::Reverb)[0] > 0.01);
+        assert_eq!(leer(PedalId::Chorus), [0.0; 3]);
+        assert_eq!(pulsos.ataques(), 1);
+        assert!(pulsos.nivel() > 0.3);
+    }
+
+    #[test]
+    fn la_salida_sube_baja_y_calla_sin_tronar() {
+        let nivel = |db: f32, amplitud: f32| {
+            let mut cadena = cadena_con(&[]);
+            cadena.fijar_salida_db(db);
+            let salida = pasar(&mut cadena, &seno(196.0, amplitud, 48_000, FS));
+            assert!(salida.iter().all(|x| x.abs() <= TECHO + 1e-4));
+            rms_db(&salida[24_000..])
+        };
+        let normal = nivel(0.0, 0.2);
+        assert!((nivel(-12.0, 0.2) - normal + 12.0).abs() < 0.1);
+        assert!((nivel(6.0, 0.2) - normal - 6.0).abs() < 0.1);
+        assert!(nivel(-40.0, 0.2) < -90.0);
+        nivel(6.0, 0.9);
+    }
+
+    #[test]
+    fn un_dato_corrupto_no_mata_el_sonido() {
+        let tocar = |malo: Option<f32>| {
+            let mut cadena = cadena_con(&[]);
+            for id in ORDEN_CADENA {
+                cadena.aplicar(id, &BTreeMap::new());
+                cadena.encender(id, true);
+            }
+            let mut senal = seno(196.0, 0.3, 96_000, FS);
+            if let Some(malo) = malo {
+                senal[5_000] = malo;
+            }
+            let salida = pasar(&mut cadena, &senal);
+            assert!(salida.iter().all(|x| x.is_finite() && x.abs() <= 1.0), "{malo:?}");
+            rms_db(&salida[72_000..])
+        };
+        let sana = tocar(None);
+        assert!(sana > -40.0);
+        for malo in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e30] {
+            let nivel = tocar(Some(malo));
+            assert!((nivel - sana).abs() < 3.0, "{malo}: {nivel} dB contra {sana} dB");
+        }
+    }
+
+    #[test]
+    fn reiniciar_olvida_el_limitador() {
+        let nota = crate::dsp::pruebas::cuerda(110.0, 0.5, 0.0, 960, 48_000.0);
+        let medir = |previo: f32| {
+            let mut cadena = Cadena::completa();
+            cadena.preparar(48_000.0, 512);
+            cadena.fijar_salida_db(6.0);
+            let mut ruido: Vec<f32> = crate::dsp::pruebas::cuerda(110.0, 0.5, 0.0, 14_400, 48_000.0).iter().map(|x| x * previo).collect();
+            let mut otro = ruido.clone();
+            cadena.procesar(&mut ruido, &mut otro);
+            cadena.reiniciar();
+            let mut a: Vec<f32> = nota.iter().map(|x| x * 0.05).collect();
+            let mut b = a.clone();
+            cadena.procesar(&mut a, &mut b);
+            a.iter().map(|x| x * x).sum::<f32>()
+        };
+        let db: f32 = 10.0 * (medir(8.0) / medir(0.0)).log10();
+        assert!(db.abs() < 1.0, "{db:.1} dB");
     }
 }

@@ -7,6 +7,9 @@ use nih_plug_egui::EguiState;
 use crate::gui;
 use crate::presets::{etiqueta_preset, MAXIMO_PRESETS};
 
+pub const SALIDA_MINIMA_DB: f32 = -40.0;
+pub const SALIDA_MAXIMA_DB: f32 = 6.0;
+
 #[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Modo {
     #[name = "Según preset"]
@@ -37,6 +40,8 @@ pub struct MusaParams {
     #[id = "entrada"]
     pub entrada: FloatParam,
 
+    #[id = "salida"]
+    pub salida: FloatParam,
 
     #[id = "modo_puerta"]
     pub modo_puerta: EnumParam<Modo>,
@@ -92,6 +97,16 @@ impl Default for MusaParams {
                 FloatRange::Linear {
                     min: 0.0,
                     max: 40.0,
+                },
+            )
+            .with_unit(" dB")
+            .with_step_size(0.5),
+            salida: FloatParam::new(
+                "Salida",
+                0.0,
+                FloatRange::Linear {
+                    min: SALIDA_MINIMA_DB,
+                    max: SALIDA_MAXIMA_DB,
                 },
             )
             .with_unit(" dB")

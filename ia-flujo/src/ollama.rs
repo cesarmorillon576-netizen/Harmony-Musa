@@ -11,39 +11,39 @@ const HILOS: u32 = 3;
 const RESPUESTA_MAXIMA: u32 = 2048;
 const ESPERA_ARRANQUE: Duration = Duration::from_secs(20);
 
-fn agente(total: Duration) -> ureq::Agent {
+pub(crate) fn agente(total: Duration) -> ureq::Agent {
     ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(1))
         .timeout(total)
         .build()
 }
 
-fn url(cfg: &Config, ruta: &str) -> String {
-    format!("{}{ruta}", cfg.ollama_url.trim_end_matches('/'))
+fn unir(url: &str, ruta: &str) -> String {
+    format!("{}{ruta}", url.trim_end_matches('/'))
 }
 
-fn responde(cfg: &Config) -> bool {
+fn responde(url: &str) -> bool {
     agente(Duration::from_secs(2))
-        .get(&url(cfg, "/api/version"))
+        .get(&unir(url, "/api/version"))
         .call()
         .is_ok()
 }
 
-fn asegurar_ollama(cfg: &Config) -> Result<Option<ProcesoHijo>, ErrorFlujo> {
-    if responde(cfg) {
+fn asegurar_ollama(url: &str, comando: Option<&str>) -> Result<Option<ProcesoHijo>, ErrorFlujo> {
+    if responde(url) {
         return Ok(None);
     }
-    let Some(comando) = &cfg.ollama_comando else {
+    let Some(comando) = comando else {
         return Err(ErrorFlujo::OllamaNoResponde);
     };
     let mut proceso = ProcesoHijo::lanzar(comando, &std::env::temp_dir())?;
     let inicio = Instant::now();
     while inicio.elapsed() < ESPERA_ARRANQUE {
-        if responde(cfg) {
+        if responde(url) {
             return Ok(Some(proceso));
         }
         if !proceso.sigue_vivo() {
-            return if responde(cfg) {
+            return if responde(url) {
                 Ok(None)
             } else {
                 Err(ErrorFlujo::OllamaNoResponde)
@@ -55,8 +55,12 @@ fn asegurar_ollama(cfg: &Config) -> Result<Option<ProcesoHijo>, ErrorFlujo> {
 }
 
 pub fn peticion_ollama(cfg: &Config, sistema: &str, usuario: &str, esquema: &Value) -> Value {
+    peticion(&cfg.modelo, sistema, usuario, esquema)
+}
+
+pub(crate) fn peticion(modelo: &str, sistema: &str, usuario: &str, esquema: &Value) -> Value {
     json!({
-        "model": cfg.modelo,
+        "model": modelo,
         "system": sistema,
         "prompt": usuario,
         "format": esquema,
@@ -73,10 +77,14 @@ pub fn llm_json(
     usuario: &str,
     esquema: &Value,
 ) -> Result<Value, ErrorFlujo> {
-    let _servidor = asegurar_ollama(cfg)?;
+    pedir(&cfg.ollama_url, cfg.ollama_comando.as_deref(), &peticion_ollama(cfg, sistema, usuario, esquema))
+}
+
+pub(crate) fn pedir(url: &str, comando: Option<&str>, peticion: &Value) -> Result<Value, ErrorFlujo> {
+    let _servidor = asegurar_ollama(url, comando)?;
     let respuesta = agente(Duration::from_secs(600))
-        .post(&url(cfg, "/api/generate"))
-        .send_json(peticion_ollama(cfg, sistema, usuario, esquema))
+        .post(&unir(url, "/api/generate"))
+        .send_json(peticion)
         .map_err(|e| match e {
             ureq::Error::Transport(t) if t.to_string().contains("timed out") => ErrorFlujo::Tiempo,
             ureq::Error::Transport(_) => ErrorFlujo::OllamaNoResponde,

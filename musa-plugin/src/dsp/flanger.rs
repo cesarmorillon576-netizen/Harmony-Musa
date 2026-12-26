@@ -80,6 +80,10 @@ impl Pedal for Flanger {
             self.fase = (self.fase + self.velocidad / self.fs).fract();
         }
     }
+
+    fn pulso(&self) -> [f32; 3] {
+        [self.fase, 0.0, 0.0]
+    }
 }
 
 #[cfg(test)]

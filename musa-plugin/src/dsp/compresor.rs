@@ -2,7 +2,11 @@ use std::collections::BTreeMap;
 
 use super::{db_a_ganancia, valor, Pedal, Rampa};
 
-const SALTO_DE_CAPTURA: f32 = 2.0;
+const RODILLA_DB: f32 = 6.0;
+const EXCESO_NORMAL_DB: f32 = 3.0;
+const ATAQUE_MINIMO_MS: f32 = 1.0;
+const SOSTEN_MS: f32 = 25.0;
+const CAIDA_PICO_MS: f32 = 10.0;
 
 pub struct Compresor {
     fs: f32,
@@ -11,9 +15,11 @@ pub struct Compresor {
     ataque_ms: f32,
     release_ms: f32,
     ganancia: Rampa,
-    coef_ataque: f32,
     coef_release: f32,
-    envolvente: f32,
+    coef_pico: f32,
+    pico: f32,
+    sosten: usize,
+    reduccion_db: f32,
 }
 
 impl Default for Compresor {
@@ -25,9 +31,11 @@ impl Default for Compresor {
             ataque_ms: 10.0,
             release_ms: 100.0,
             ganancia: Rampa::nueva(30.0),
-            coef_ataque: 0.0,
             coef_release: 0.0,
-            envolvente: 0.0,
+            coef_pico: 0.0,
+            pico: 0.0,
+            sosten: 0,
+            reduccion_db: 0.0,
         }
     }
 }
@@ -38,8 +46,40 @@ fn coeficiente(ms: f32, fs: f32) -> f32 {
 
 impl Compresor {
     fn calcular_coeficientes(&mut self) {
-        self.coef_ataque = coeficiente(self.ataque_ms, self.fs);
         self.coef_release = coeficiente(self.release_ms, self.fs);
+        self.coef_pico = coeficiente(CAIDA_PICO_MS, self.fs);
+    }
+
+    fn seguir_pico(&mut self, nivel: f32) {
+        if nivel >= self.pico {
+            self.pico = nivel;
+            self.sosten = (SOSTEN_MS / 1000.0 * self.fs) as usize;
+        } else if self.sosten > 0 {
+            self.sosten -= 1;
+        } else {
+            self.pico = nivel + self.coef_pico * (self.pico - nivel);
+        }
+    }
+
+    fn reduccion_deseada(&self) -> f32 {
+        let sobra = 20.0 * self.pico.max(1e-6).log10() - self.umbral_db;
+        let pasado = if sobra.abs() < RODILLA_DB / 2.0 {
+            (sobra + RODILLA_DB / 2.0).powi(2) / (2.0 * RODILLA_DB)
+        } else {
+            sobra.max(0.0)
+        };
+        pasado * (1.0 - 1.0 / self.ratio)
+    }
+
+    fn mover_reduccion(&mut self) {
+        let falta = self.reduccion_deseada() - self.reduccion_db;
+        if falta > 0.0 {
+            let prisa = 1.0 + (falta / EXCESO_NORMAL_DB).powi(2);
+            let ms = (self.ataque_ms / prisa).max(ATAQUE_MINIMO_MS);
+            self.reduccion_db += falta * (1000.0 / (ms * self.fs)).min(1.0);
+        } else {
+            self.reduccion_db += falta * (1.0 - self.coef_release);
+        }
     }
 }
 
@@ -51,7 +91,9 @@ impl Pedal for Compresor {
     }
 
     fn reiniciar(&mut self) {
-        self.envolvente = 0.0;
+        self.pico = 0.0;
+        self.sosten = 0;
+        self.reduccion_db = 0.0;
         self.ganancia.saltar();
     }
 
@@ -66,25 +108,17 @@ impl Pedal for Compresor {
     }
 
     fn procesar(&mut self, izq: &mut [f32], der: &mut [f32]) {
-        let pendiente = 1.0 - 1.0 / self.ratio;
         for (l, r) in izq.iter_mut().zip(der.iter_mut()) {
-            let nivel = l.abs().max(r.abs());
-            if nivel > self.envolvente * SALTO_DE_CAPTURA {
-                self.envolvente = nivel;
-            } else {
-                let coef = if nivel > self.envolvente {
-                    self.coef_ataque
-                } else {
-                    self.coef_release
-                };
-                self.envolvente = nivel + coef * (self.envolvente - nivel);
-            }
-            let nivel_db = 20.0 * self.envolvente.max(1e-6).log10();
-            let reduccion_db = (nivel_db - self.umbral_db).max(0.0) * pendiente;
-            let g = db_a_ganancia(-reduccion_db) * self.ganancia.siguiente();
+            self.seguir_pico(l.abs().max(r.abs()));
+            self.mover_reduccion();
+            let g = db_a_ganancia(-self.reduccion_db) * self.ganancia.siguiente();
             *l *= g;
             *r *= g;
         }
+    }
+
+    fn pulso(&self) -> [f32; 3] {
+        [self.reduccion_db, 0.0, 0.0]
     }
 }
 
@@ -119,13 +153,36 @@ mod tests {
         senal.extend(seno(196.0, 10f32.powf(-10.0 / 20.0), 24_000, 48_000.0));
         let (mut izq, mut der) = (senal.clone(), senal.clone());
         procesar(&mut pedal, &mut izq, &mut der, 64);
-        let inicio = &izq[24_000..24_480];
-        let estable = &izq[36_000..36_480];
-        let golpe_db = rms_db(inicio) - rms_db(estable);
-        assert!(
-            golpe_db < 2.0,
-            "la primera nota sale {golpe_db:.1} dB más fuerte"
-        );
+        let estable = rms_db(&izq[36_000..36_480]);
+        let golpe = rms_db(&izq[24_000..24_480]) - estable;
+        let despues = rms_db(&izq[24_240..24_720]) - estable;
+        assert!(golpe < 5.5, "la púa sale {golpe:.1} dB más fuerte");
+        assert!(despues < 1.5, "a los 5 ms sigue {despues:.1} dB más fuerte");
+    }
+
+    fn curva_al_atacar(ataque_ms: f32) -> Vec<f32> {
+        let mut pedal = Compresor::default();
+        listo(&mut pedal, 48_000.0, &[("umbral_db", -28.0), ("ratio", 6.0), ("ataque_ms", ataque_ms), ("release_ms", 100.0), ("ganancia_db", 0.0)]);
+        let mut izq: Vec<f32> = cuerda(82.4, 0.5, 0.0, 24_000, 48_000.0).iter().map(|x| x * 0.1).collect();
+        izq.extend(cuerda(82.4, 0.5, 0.0, 24_000, 48_000.0));
+        let mut testigo = vec![1e-5; izq.len()];
+        procesar(&mut pedal, &mut izq, &mut testigo, 64);
+        testigo[23_900..].iter().map(|g| 20.0 * (g / 1e-5).log10()).collect()
+    }
+
+    #[test]
+    fn atacar_fuerte_no_mueve_el_volumen_de_golpe() {
+        for ataque in [3.0, 10.0, 30.0] {
+            let salto = curva_al_atacar(ataque).windows(13).map(|w| (w[12] - w[0]).abs()).fold(0.0, f32::max);
+            assert!(salto < 2.5, "ataque {ataque} ms: {salto:.1} dB en un cuarto de milisegundo");
+        }
+    }
+
+    #[test]
+    fn el_ataque_lento_deja_pasar_mas_pua() {
+        let a_los_15_ms = |ataque| curva_al_atacar(ataque)[100 + 720];
+        let (rapido, lento) = (a_los_15_ms(3.0), a_los_15_ms(50.0));
+        assert!(lento > rapido + 2.0, "rápido {rapido:.1} dB, lento {lento:.1} dB");
     }
 
     #[test]

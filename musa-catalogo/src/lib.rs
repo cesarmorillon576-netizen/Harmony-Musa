@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -924,8 +925,13 @@ pub fn listar_presets(dir: &Path) -> Vec<(PathBuf, Preset)> {
 
 pub fn escribir_preset_atomico(dir_preset: &Path, preset: &Preset) -> std::io::Result<()> {
     std::fs::create_dir_all(dir_preset)?;
-    let temporal = dir_preset.join("preset.json.tmp");
+    static TURNO: AtomicU32 = AtomicU32::new(0);
+    let turno = TURNO.fetch_add(1, Ordering::Relaxed);
+    let temporal = dir_preset.join(format!("preset.json.{}-{turno}.tmp", std::process::id()));
     let json = serde_json::to_string_pretty(preset).map_err(std::io::Error::other)?;
-    std::fs::write(&temporal, json)?;
-    std::fs::rename(&temporal, dir_preset.join("preset.json"))
+    let escrito = std::fs::write(&temporal, json).and_then(|_| std::fs::rename(&temporal, dir_preset.join("preset.json")));
+    if escrito.is_err() {
+        let _ = std::fs::remove_file(&temporal);
+    }
+    escrito
 }

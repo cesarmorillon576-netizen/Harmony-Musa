@@ -2,70 +2,80 @@ use std::collections::BTreeMap;
 
 use super::biquad::{Biquad, Forma};
 use super::granos::{Cabeza, Granos};
+use super::tono::Seguidor;
 use super::{valor, Pedal, Rampa};
 
 const Q: f32 = std::f32::consts::FRAC_1_SQRT_2;
-const PISO: f32 = 0.001;
-const HISTERESIS: f32 = 0.1;
-
-#[derive(Default)]
-struct Divisor {
-    alto: bool,
-    primero: f32,
-    segundo: f32,
-}
-
-impl Divisor {
-    fn reiniciar(&mut self) {
-        *self = Self { alto: false, primero: 1.0, segundo: 1.0 };
-    }
-
-    fn avanzar(&mut self, x: f32, envolvente: f32) {
-        let umbral = (HISTERESIS * envolvente).max(PISO);
-        if !self.alto && x > umbral {
-            self.alto = true;
-            self.primero = -self.primero;
-            if self.primero > 0.0 {
-                self.segundo = -self.segundo;
-            }
-        } else if self.alto && x < -umbral {
-            self.alto = false;
-        }
-    }
-}
+const CORTE_FUERZA_HZ: f32 = 700.0;
+const CORTE_SINTE_HZ: f32 = 1_200.0;
+const NIVEL_SINTE: f32 = 0.5;
 
 struct Voz {
     cabeza: Cabeza,
-    octava: usize,
-    octava_previa: usize,
-    cambio: Rampa,
     granos: Rampa,
     poli: Rampa,
+    fase: f32,
+    razon: f32,
+    razon_meta: f32,
+    filtro: Biquad,
+    corte: f32,
 }
 
 impl Default for Voz {
     fn default() -> Self {
         Self {
             cabeza: Cabeza::default(),
-            octava: 1,
-            octava_previa: 1,
-            cambio: Rampa::nueva(15.0),
             granos: Rampa::nueva(20.0),
             poli: Rampa::nueva(20.0),
+            fase: 0.0,
+            razon: 1.0,
+            razon_meta: 1.0,
+            filtro: Biquad::default(),
+            corte: 0.0,
         }
+    }
+}
+
+fn escalon_suave(fase: f32, paso: f32) -> f32 {
+    if fase < paso {
+        let t = fase / paso;
+        t + t - t * t - 1.0
+    } else if fase > 1.0 - paso {
+        let t = (fase - 1.0) / paso;
+        t * t + t + t + 1.0
+    } else {
+        0.0
+    }
+}
+
+impl Voz {
+    fn sinte(&mut self, hz: f32, fs: f32, coef_razon: f32) -> f32 {
+        self.razon += (self.razon_meta - self.razon) * coef_razon;
+        let salida_hz = hz * self.razon;
+        let corte = CORTE_SINTE_HZ.max(3.5 * salida_hz).min(fs * 0.4);
+        if (corte - self.corte).abs() > 0.05 * self.corte {
+            self.corte = corte;
+            self.filtro.configurar(Forma::PasaBajos(Q), corte, fs, 0.0);
+        }
+        let paso = (salida_hz / fs).clamp(1e-6, 0.45);
+        self.fase = (self.fase + paso).fract();
+        let cuadrada = if self.fase < 0.5 { 1.0 } else { -1.0 };
+        cuadrada + escalon_suave(self.fase, paso) - escalon_suave((self.fase + 0.5).fract(), paso)
     }
 }
 
 pub struct Octavador {
     fs: f32,
-    pasa_altos: Biquad,
-    pasa_bajos: [Biquad; 2],
-    suavizar: [Biquad; 2],
-    quitar_dc: [Biquad; 2],
+    seguidor: Seguidor,
+    hz: f32,
+    presencia: Rampa,
+    cuerpo: Biquad,
     envolvente: f32,
+    fuerza: f32,
     ataque: f32,
     liberacion: f32,
-    divisor: Divisor,
+    coef_fuerza: f32,
+    coef_tono: f32,
     granos: Granos,
     voces: [Voz; 2],
     intervalos: [i32; 2],
@@ -77,14 +87,16 @@ impl Default for Octavador {
     fn default() -> Self {
         Self {
             fs: 48_000.0,
-            pasa_altos: Biquad::default(),
-            pasa_bajos: [Biquad::default(); 2],
-            suavizar: [Biquad::default(); 2],
-            quitar_dc: [Biquad::default(); 2],
+            seguidor: Seguidor::default(),
+            hz: 0.0,
+            presencia: Rampa::nueva(12.0),
+            cuerpo: Biquad::default(),
             envolvente: 0.0,
+            fuerza: 0.0,
             ataque: 0.0,
             liberacion: 0.0,
-            divisor: Divisor::default(),
+            coef_fuerza: 0.0,
+            coef_tono: 0.0,
             granos: Granos::default(),
             voces: [Voz::default(), Voz::default()],
             intervalos: [-12, 12],
@@ -99,18 +111,19 @@ fn coeficiente(ms: f32, fs: f32) -> f32 {
 }
 
 impl Octavador {
-    fn mono(&mut self, x: f32) -> [f32; 5] {
-        let f = self.pasa_bajos[0].procesar(self.pasa_altos.procesar(x));
-        let f = self.pasa_bajos[1].procesar(f);
-        let magnitud = f.abs();
+    fn seguir(&mut self, x: f32) {
+        self.seguidor.escuchar(x);
+        let hz = self.seguidor.hz();
+        self.presencia.objetivo(if hz > 0.0 { 1.0 } else { 0.0 });
+        if hz > 0.0 {
+            self.hz = if self.hz > 0.0 { self.hz + (hz - self.hz) * self.coef_tono } else { hz };
+        } else if self.presencia.actual() == 0.0 {
+            self.hz = 0.0;
+        }
+        let magnitud = self.cuerpo.procesar(x).abs();
         let k = if magnitud > self.envolvente { self.ataque } else { self.liberacion };
         self.envolvente = magnitud + (self.envolvente - magnitud) * k;
-        self.divisor.avanzar(f, self.envolvente);
-        let abajo_1 = self.suavizar[0].procesar(self.divisor.primero * self.envolvente);
-        let abajo_2 = self.suavizar[1].procesar(self.divisor.segundo * self.envolvente);
-        let arriba_1 = 2.0 * self.quitar_dc[0].procesar(f.abs());
-        let arriba_2 = 2.0 * self.quitar_dc[1].procesar(arriba_1.abs());
-        [abajo_2, abajo_1, f, arriba_1, arriba_2]
+        self.fuerza += (self.envolvente - self.fuerza) * self.coef_fuerza;
     }
 
     fn poli(&mut self, voz: usize, x: f32) -> f32 {
@@ -120,46 +133,43 @@ impl Octavador {
         let granos = v.granos.siguiente();
         x + (suma - x) * granos
     }
-
-    fn mono_voz(&mut self, voz: usize, mono: &[f32; 5]) -> f32 {
-        let v = &mut self.voces[voz];
-        let m = v.cambio.siguiente();
-        mono[v.octava_previa] + (mono[v.octava] - mono[v.octava_previa]) * m
-    }
 }
 
 impl Pedal for Octavador {
     fn preparar(&mut self, frecuencia: f32, _max_bloque: usize) {
         self.fs = frecuencia;
-        self.pasa_altos.configurar(Forma::PasaAltos(Q), 70.0, frecuencia, 0.0);
-        self.pasa_bajos.iter_mut().for_each(|b| b.configurar(Forma::PasaBajos(Q), 500.0, frecuencia, 0.0));
-        self.suavizar.iter_mut().for_each(|b| b.configurar(Forma::PasaBajos(Q), 1200.0, frecuencia, 0.0));
-        self.quitar_dc.iter_mut().for_each(|b| b.configurar(Forma::PasaAltos(Q), 20.0, frecuencia, 0.0));
+        self.seguidor.preparar(frecuencia);
+        self.presencia.preparar(frecuencia);
+        self.cuerpo.configurar(Forma::PasaBajos(Q), CORTE_FUERZA_HZ, frecuencia, 0.0);
         self.ataque = coeficiente(2.0, frecuencia);
         self.liberacion = coeficiente(60.0, frecuencia);
+        self.coef_fuerza = 1.0 - coeficiente(5.0, frecuencia);
+        self.coef_tono = 1.0 - coeficiente(6.0, frecuencia);
         self.granos.preparar(frecuencia);
         for voz in &mut self.voces {
-            voz.cambio.preparar(frecuencia);
-            voz.cambio.fijar(1.0);
             voz.granos.preparar(frecuencia);
             voz.poli.preparar(frecuencia);
+            voz.corte = 0.0;
         }
         self.niveles.iter_mut().for_each(|r| r.preparar(frecuencia));
         self.directo.preparar(frecuencia);
     }
 
     fn reiniciar(&mut self) {
-        self.pasa_altos.reiniciar();
-        self.pasa_bajos.iter_mut().chain(&mut self.suavizar).chain(&mut self.quitar_dc).for_each(|b| b.reiniciar());
+        self.seguidor.reiniciar();
+        self.presencia.fijar(0.0);
+        self.cuerpo.reiniciar();
+        self.hz = 0.0;
         self.envolvente = 0.0;
-        self.divisor.reiniciar();
+        self.fuerza = 0.0;
         self.granos.reiniciar();
         for voz in &mut self.voces {
             voz.cabeza.reiniciar();
-            voz.octava_previa = voz.octava;
-            voz.cambio.fijar(1.0);
             voz.granos.saltar();
             voz.poli.saltar();
+            voz.filtro.reiniciar();
+            voz.fase = 0.0;
+            voz.razon = voz.razon_meta;
         }
         self.niveles.iter_mut().for_each(|r| r.saltar());
         self.directo.saltar();
@@ -172,15 +182,8 @@ impl Pedal for Octavador {
             valor(valores, "intervalo_2", 12.0).round().clamp(-24.0, 24.0) as i32,
         ];
         for (voz, intervalo) in self.voces.iter_mut().zip(self.intervalos) {
-            let octava = (intervalo / 12 + 2) as usize;
-            let exacta = intervalo % 12 == 0;
-            voz.poli.objetivo(if poli || !exacta { 1.0 } else { 0.0 });
-            if exacta && octava != voz.octava {
-                voz.octava_previa = voz.octava;
-                voz.octava = octava;
-                voz.cambio.fijar(0.0);
-                voz.cambio.objetivo(1.0);
-            }
+            voz.poli.objetivo(if poli { 1.0 } else { 0.0 });
+            voz.razon_meta = 2f32.powf(intervalo as f32 / 12.0);
             voz.granos.objetivo(if intervalo == 0 { 0.0 } else { 1.0 });
         }
         self.niveles[0].objetivo(valor(valores, "nivel_1", 0.7).clamp(0.0, 1.0));
@@ -192,21 +195,28 @@ impl Pedal for Octavador {
         for (l, r) in izq.iter_mut().zip(der.iter_mut()) {
             let x = *l;
             self.granos.escribir(x);
-            let mono = self.mono(x);
+            self.seguir(x);
+            let fuerza = NIVEL_SINTE * self.fuerza * self.presencia.siguiente();
             let mut salida = self.directo.siguiente() * x;
             for voz in 0..2 {
                 let nivel = self.niveles[voz].siguiente();
-                let mezcla = self.voces[voz].poli.siguiente();
-                let solo_mono = mezcla == 0.0 && self.voces[voz].poli.estable();
-                let mono_voz = self.mono_voz(voz, &mono);
                 let callada = nivel == 0.0 && self.niveles[voz].estable();
-                let poli = if solo_mono || callada { 0.0 } else { self.poli(voz, x) };
-                salida += nivel * (mono_voz * (1.0 - mezcla) + poli * mezcla);
+                let v = &mut self.voces[voz];
+                let mezcla = v.poli.siguiente();
+                let quieta = v.poli.estable();
+                let onda = v.sinte(self.hz, self.fs, self.coef_tono);
+                let mono = v.filtro.procesar(onda * fuerza);
+                let poli = if callada || (quieta && mezcla == 0.0) { 0.0 } else { self.poli(voz, x) };
+                salida += nivel * (mono * (1.0 - mezcla) + poli * mezcla);
             }
             self.granos.avanzar();
             *l = salida;
             *r = salida;
         }
+    }
+
+    fn pulso(&self) -> [f32; 3] {
+        [self.envolvente, self.hz, 0.0]
     }
 }
 
@@ -318,6 +328,35 @@ mod tests {
         );
         for (a, b) in salida[4_800..].iter().zip(&entrada[4_800..]) {
             assert!((a - b).abs() < 1e-3);
+        }
+    }
+
+    #[test]
+    fn una_cuerda_sonando_no_pierde_la_voz() {
+        for tipo in [0.0, 1.0] {
+            for hz in [41.2f32, 82.41, 98.0, 110.0, 146.8, 196.0] {
+                for fundamental in [1.0, 0.25] {
+                    for intervalo in [-12.0f32, -5.0, 7.0, 12.0] {
+                        let entrada = cuerda(hz, fundamental, 0.003, 48_000 * 4, 48_000.0);
+                        let salida = pasar(
+                            &[("tipo", tipo), ("intervalo_1", intervalo), ("nivel_1", 1.0), ("nivel_2", 0.0), ("directo", 0.0)],
+                            &entrada,
+                        );
+                        let nota = hz * 2f32.powf(intervalo / 12.0);
+                        let tramo = (48_000.0 * (6.0 / nota).max(0.12)) as usize;
+                        let mut fuerzas: Vec<f32> = (9_600..entrada.len() - tramo)
+                            .step_by(tramo)
+                            .map(|a| {
+                                let voz = (-4..=4).map(|d| energia_en(&salida[a..a + tramo], nota * (1.0 + d as f32 * 0.008), 48_000.0)).fold(0.0, f32::max);
+                                voz / (energia(&entrada[a..a + tramo]) / tramo as f32).sqrt()
+                            })
+                            .collect();
+                        fuerzas.sort_by(f32::total_cmp);
+                        let (peor, tipica) = (fuerzas[0], fuerzas[fuerzas.len() / 2]);
+                        assert!(peor > 0.4 * tipica, "tipo {tipo}, {hz} Hz (fundamental {fundamental}), {intervalo}: baja a {:.2}", peor / tipica);
+                    }
+                }
+            }
         }
     }
 

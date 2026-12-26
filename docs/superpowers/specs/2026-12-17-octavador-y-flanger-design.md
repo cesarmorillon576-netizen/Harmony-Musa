@@ -54,10 +54,8 @@ El octavador va antes de la distorsión porque necesita la señal limpia para se
 - Se muestra corto, con su nombre musical cuando lo tiene: "-12 octava", "+7 quinta", "-5 cuarta", "0 unísono", "+2".
 
 - **Mono:**
-  - Su circuito solo hace octavas (-24, -12, 0, +12, +24). Una voz con otro intervalo usa el motor de Poli.
-  - Filtra la señal para quedarse con la fundamental.
-  - Un flip-flop cambia de signo en cada cruce por cero, lo que da una cuadrada a f/2. Un segundo flip-flop da f/4. Se multiplica por la envolvente de la entrada y se suaviza con un pasa-bajos.
-  - La octava aguda se saca rectificando la señal en onda completa y quitando la componente DC. +24 se saca rectificando otra vez.
+  - Un seguidor de tono (`dsp/tono.rs`) encuentra la nota cada 5 ms por parecido de la onda consigo misma, y la sostiene mientras la cuerda suena.
+  - Cada voz es un oscilador de onda cuadrada suavizada a la razón de su intervalo, con la fuerza de la entrada. Sirve para cualquier intervalo.
 - **Poli:**
   - Usa un desplazador de tono por granos: dos cabezas de lectura con ventanas cruzadas sobre una línea de retardo, una pareja por voz.
   - Cada voz corre a 2^(intervalo/12): ×0.5 para una octava abajo, ×1.5 para una quinta arriba.

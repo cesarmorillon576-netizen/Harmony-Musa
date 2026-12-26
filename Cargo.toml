@@ -1,12 +1,12 @@
 [workspace]
 resolver = "2"
-members = ["musa-catalogo", "musa-plugin", "ia-flujo", "musa-app", "xtask"]
+members = ["musa-catalogo", "musa-plugin", "ia-flujo", "xtask"]
 
 [workspace.package]
 edition = "2021"
 version = "0.1.0"
 authors = ["César"]
-license = "MIT"
+license = "GPL-3.0-or-later"
 
 [profile.dev]
 debug = "line-tables-only"
@@ -14,3 +14,5 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+[profile.dev.package.musa-plugin]
+opt-level = 2

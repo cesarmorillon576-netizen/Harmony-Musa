@@ -144,6 +144,7 @@ pub struct Overdrive {
     pedido: Caracter,
     presencia: Rampa,
     ganancia_db: f32,
+    empuje: f32,
     previo: [PasaAltos; 2],
     posterior: [PasaAltos; 2],
     sin_dc: [PasaAltos; 2],
@@ -175,6 +176,7 @@ impl Default for Overdrive {
             pedido: Caracter::Overdrive,
             presencia: Rampa::nueva(8.0),
             ganancia_db: 18.0,
+            empuje: 0.0,
             previo: [PasaAltos::default(); 2],
             posterior: [PasaAltos::default(); 2],
             sin_dc: [PasaAltos::default(); 2],
@@ -373,6 +375,7 @@ impl Pedal for Overdrive {
     }
 
     fn procesar(&mut self, izq: &mut [f32], der: &mut [f32]) {
+        self.empuje = super::pico_de(izq, der) * self.ganancia.actual();
         for (l, r) in izq.iter_mut().zip(der.iter_mut()) {
             let presencia = self.presencia.siguiente();
             if presencia == 0.0 && self.pedido != self.caracter {
@@ -390,6 +393,10 @@ impl Pedal for Overdrive {
                 *muestra = (x + (mojado - x) * mezcla) * nivel;
             }
         }
+    }
+
+    fn pulso(&self) -> [f32; 3] {
+        [self.empuje / (3.0 + self.empuje), 0.0, 0.0]
     }
 }
 

@@ -15,6 +15,10 @@ mod gui;
 mod iconos;
 mod nuevo;
 pub mod solo;
+mod vigia;
+#[cfg(feature = "standalone")]
+pub mod ventana;
+pub mod oraculo;
 pub mod params;
 pub mod presets;
 
@@ -28,6 +32,7 @@ pub struct Estado {
     pub afinando: AtomicBool,
     pub silenciar: AtomicBool,
     pub escucha: Arc<afinador::Escucha>,
+    pub pulsos: dsp::pulsos::Pulsos,
 }
 
 impl Default for Estado {
@@ -40,6 +45,7 @@ impl Default for Estado {
             afinando: AtomicBool::new(false),
             silenciar: AtomicBool::new(true),
             escucha: Arc::default(),
+            pulsos: Default::default(),
         }
     }
 }
@@ -50,7 +56,7 @@ pub fn recargar_presets(params: &MusaParams) {
         .map(|(_, p)| p)
         .collect();
     let (mut fusionados, previos) = match params.presets.read() {
-        Ok(guardados) => (presets::fusionar(&guardados, &en_disco), guardados.clone()),
+        Ok(guardados) => (presets::fusionar(&guardados, &en_disco, !solo::es_solo()), guardados.clone()),
         Err(_) => return,
     };
     for preset in &mut fusionados {
@@ -173,6 +179,7 @@ impl Plugin for Musa {
             self.aplicador.invalidar();
         }
         self.cadena.fijar_entrada_db(self.params.entrada.value());
+        self.cadena.fijar_salida_db(self.params.salida.value());
         if let (Ok(presets), Ok(compensaciones)) = (
             self.params.presets.try_read(),
             self.params.compensaciones.try_read(),
@@ -205,6 +212,9 @@ impl Plugin for Musa {
         let afinando = self.estado.afinando.load(Ordering::Relaxed) && self.params.editor_state.is_open();
         self.cadena.fijar_silencio(afinando && self.estado.silenciar.load(Ordering::Relaxed));
         self.cadena.procesar_con(izq, der, afinando.then_some(&*self.estado.escucha));
+        if self.params.editor_state.is_open() {
+            self.cadena.publicar(&self.estado.pulsos);
+        }
         ProcessStatus::KeepAlive
     }
 }

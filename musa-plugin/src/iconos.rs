@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use nih_plug_egui::egui::{ColorImage, Context, TextureHandle, TextureOptions};
+use nih_plug_egui::egui::ColorImage;
 
 pub fn rutas_por_id(dir: &Path) -> HashMap<String, PathBuf> {
     musa_catalogo::listar_presets(dir)
@@ -10,11 +10,11 @@ pub fn rutas_por_id(dir: &Path) -> HashMap<String, PathBuf> {
         .collect()
 }
 
-pub fn cargar(ctx: &Context, id: &str, ruta: &Path) -> Option<TextureHandle> {
-    let imagen = image::open(ruta).ok()?.to_rgba8();
+pub fn leer(ruta: &Path) -> Option<ColorImage> {
+    let original = image::open(ruta).ok()?;
+    let imagen = if original.width() > LADO { original.thumbnail(LADO, LADO) } else { original }.to_rgba8();
     let tamano = [imagen.width() as usize, imagen.height() as usize];
-    let color = ColorImage::from_rgba_unmultiplied(tamano, imagen.as_raw());
-    Some(ctx.load_texture(format!("icono-{id}"), color, TextureOptions::LINEAR))
+    Some(ColorImage::from_rgba_unmultiplied(tamano, imagen.as_raw()))
 }
 
 const NEGRO: [f32; 3] = [21.0, 20.0, 18.0];

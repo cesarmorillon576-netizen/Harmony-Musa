@@ -3,8 +3,10 @@ use std::f32::consts::PI;
 use super::chorus::leer_interpolado;
 
 const GRANO_MS: f32 = 20.0;
-const BUSQUEDA_MS: f32 = 12.0;
+const BUSQUEDA_MS: f32 = 26.0;
 const VENTANA: usize = 64;
+const SALTO: usize = 8;
+const CASI_IGUAL: f32 = 0.97;
 
 #[derive(Default, Clone, Copy)]
 pub struct Cabeza {
@@ -23,6 +25,7 @@ pub struct Granos {
     escritura: usize,
     grano: f32,
     candidatas: Vec<f32>,
+    puntajes: Vec<f32>,
 }
 
 impl Default for Granos {
@@ -32,6 +35,7 @@ impl Default for Granos {
             escritura: 0,
             grano: 1.0,
             candidatas: Vec::new(),
+            puntajes: Vec::new(),
         }
     }
 }
@@ -49,8 +53,10 @@ fn producto(a: &[f32], b: &[f32]) -> f32 {
 impl Granos {
     pub fn preparar(&mut self, frecuencia: f32) {
         self.grano = GRANO_MS / 1000.0 * frecuencia;
-        self.candidatas = vec![0.0; (BUSQUEDA_MS / 1000.0 * frecuencia) as usize + VENTANA - 1];
-        self.linea = vec![0.0; self.grano as usize + self.candidatas.len() + 5];
+        let pasos = (BUSQUEDA_MS / 1000.0 * frecuencia) as usize / SALTO;
+        self.candidatas = vec![0.0; pasos + VENTANA - 1];
+        self.puntajes = vec![0.0; pasos * SALTO / 2];
+        self.linea = vec![0.0; self.grano as usize + (self.candidatas.len() + 1) * SALTO + 8];
         self.escritura = 0;
     }
 
@@ -73,18 +79,30 @@ impl Granos {
 
     fn mejor_desplazamiento(&mut self, base: f32, otro: f32) -> f32 {
         let (base, otro) = (base as usize, otro as usize);
-        let referencia: [f32; VENTANA] = std::array::from_fn(|i| self.muestra(otro + i));
-        for i in 0..self.candidatas.len() {
-            self.candidatas[i] = self.muestra(base + i);
+        let mut referencia = [0.0; VENTANA];
+        for (i, v) in referencia.iter_mut().enumerate() {
+            *v = self.muestra(otro + i * SALTO);
         }
         let mut mejor = (f32::MIN, 0);
-        for (s, ventana) in self.candidatas.windows(VENTANA).enumerate().step_by(2) {
-            let puntaje = producto(ventana, &referencia) / (producto(ventana, ventana) + 1e-9).sqrt();
-            if puntaje > mejor.0 {
-                mejor = (puntaje, s);
+        let mut ventana = [0.0; VENTANA];
+        for fase in (0..SALTO).step_by(2) {
+            let cuantas = self.candidatas.len();
+            for i in 0..cuantas {
+                self.candidatas[i] = self.muestra(base + fase + i * SALTO);
+            }
+            for s in 0..=cuantas - VENTANA {
+                ventana.copy_from_slice(&self.candidatas[s..s + VENTANA]);
+                let puntaje = producto(&ventana, &referencia) / (producto(&ventana, &ventana) + 1e-9).sqrt();
+                self.puntajes[s * SALTO / 2 + fase / 2] = puntaje;
+                if puntaje > mejor.0 {
+                    mejor = (puntaje, s * SALTO + fase);
+                }
             }
         }
-        mejor.1 as f32
+        let corte = if mejor.0 > 0.0 { mejor.0 * CASI_IGUAL } else { mejor.0 };
+        let primero = self.puntajes.iter().position(|p| *p >= corte).unwrap_or(mejor.1 / 2);
+        let cima = (primero..self.puntajes.len() - 1).find(|i| self.puntajes[i + 1] <= self.puntajes[*i]).unwrap_or(primero);
+        (cima * 2) as f32
     }
 
     pub fn leer(&mut self, cabeza: &mut Cabeza, razon: f32) -> f32 {

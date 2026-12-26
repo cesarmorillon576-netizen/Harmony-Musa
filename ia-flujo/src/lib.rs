@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+pub mod chat;
 pub mod fastsd;
 pub mod ollama;
 pub mod proceso;
@@ -53,6 +54,11 @@ pub enum ErrorFlujo {
     PuertoOcupado(u16),
     FastsdMurio,
     Tiempo,
+    ClaveRechazada,
+    ModeloDesconocido,
+    SinSaldo,
+    SinConexion,
+    ClaveInsegura,
     Otro(String),
 }
 
@@ -60,13 +66,18 @@ impl fmt::Display for ErrorFlujo {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ErrorFlujo::OllamaNoResponde => {
-                write!(f, "Ollama no responde; ¿está instalado y encendido?")
+                write!(f, "Ollama no responde")
             }
             ErrorFlujo::PuertoOcupado(p) => {
                 write!(f, "El puerto {p} ya está en uso; cierra lo que lo ocupa")
             }
             ErrorFlujo::FastsdMurio => write!(f, "FastSD se cerró antes de terminar la imagen"),
             ErrorFlujo::Tiempo => write!(f, "Se agotó el tiempo de espera"),
+            ErrorFlujo::ClaveRechazada => write!(f, "La clave no funciona"),
+            ErrorFlujo::ModeloDesconocido => write!(f, "Ese modelo no existe"),
+            ErrorFlujo::SinSaldo => write!(f, "Sin saldo o demasiadas peticiones"),
+            ErrorFlujo::SinConexion => write!(f, "No hay conexión"),
+            ErrorFlujo::ClaveInsegura => write!(f, "La dirección debe empezar con https"),
             ErrorFlujo::Otro(m) => write!(f, "{m}"),
         }
     }

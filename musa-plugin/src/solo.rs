@@ -13,6 +13,7 @@ pub fn es_solo() -> bool {
 #[serde(default)]
 pub struct AjustesSolo {
     pub entrada_db: f32,
+    pub salida_db: f32,
     pub preset: i32,
     pub preset_id: Option<String>,
     pub entrada: Option<String>,
@@ -21,16 +22,20 @@ pub struct AjustesSolo {
 
 impl Default for AjustesSolo {
     fn default() -> Self {
-        Self { entrada_db: 0.0, preset: 0, preset_id: None, entrada: None, salida: None }
+        Self { entrada_db: 0.0, salida_db: 0.0, preset: 0, preset_id: None, entrada: None, salida: None }
     }
 }
 
-fn archivo() -> PathBuf {
+pub fn carpeta_config() -> PathBuf {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .unwrap_or_else(|| std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join(".config"));
-    base.join("musa/solo.json")
+    base.join("musa")
+}
+
+fn archivo() -> PathBuf {
+    carpeta_config().join("solo.json")
 }
 
 impl AjustesSolo {
@@ -159,6 +164,10 @@ pub fn enlaces_ajenos(texto: &str, elegidos: &[String]) -> Vec<(String, String)>
     ajenos
 }
 
+pub fn desconectar_dispositivo(d: &Dispositivo, captura: bool) {
+    let _ = enlazar(d, captura, false);
+}
+
 pub fn limpiar_salida(elegido: &Dispositivo) {
     let Ok(salida) = Command::new("pw-link").env("LC_ALL", "C").arg("-l").output() else { return };
     for (origen, destino) in enlaces_ajenos(&String::from_utf8_lossy(&salida.stdout), &elegido.puertos) {
@@ -235,7 +244,7 @@ harmony_musa:output_1
         let dir = tempfile::tempdir().unwrap();
         std::env::set_var("XDG_CONFIG_HOME", dir.path());
         assert_eq!(AjustesSolo::leer(), None);
-        let a = AjustesSolo { entrada_db: 10.0, preset: 3, preset_id: Some("x".into()), entrada: Some("alsa_input.x".into()), salida: None };
+        let a = AjustesSolo { entrada_db: 10.0, salida_db: -6.0, preset: 3, preset_id: Some("x".into()), entrada: Some("alsa_input.x".into()), salida: None };
         a.guardar();
         assert_eq!(AjustesSolo::leer(), Some(a));
     }

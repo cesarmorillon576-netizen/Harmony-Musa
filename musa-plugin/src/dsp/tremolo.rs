@@ -12,6 +12,7 @@ pub struct Tremolo {
     profundidad: Rampa,
     cuadrada: bool,
     borde: Rampa,
+    volumen: f32,
 }
 
 impl Default for Tremolo {
@@ -23,6 +24,7 @@ impl Default for Tremolo {
             profundidad: Rampa::nueva(30.0),
             cuadrada: false,
             borde: Rampa::nueva(SUAVIZADO_CUADRADA_MS),
+            volumen: 1.0,
         }
     }
 }
@@ -57,10 +59,15 @@ impl Pedal for Tremolo {
                 0.5 - 0.5 * (TAU * self.fase).cos()
             };
             let ganancia = 1.0 - profundidad * onda;
+            self.volumen = ganancia;
             *l *= ganancia;
             *r *= ganancia;
             self.fase = (self.fase + self.velocidad / self.fs).fract();
         }
+    }
+
+    fn pulso(&self) -> [f32; 3] {
+        [self.volumen, self.fase, 0.0]
     }
 }
 

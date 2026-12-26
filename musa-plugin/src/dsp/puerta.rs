@@ -193,10 +193,12 @@ impl Pedal for Puerta {
                 >= (CALENTAMIENTO_DETECTOR * DETECTOR_MS / 1000.0 * self.fs) as usize;
             if self.abierta {
                 self.piso *= self.coef_deriva_piso;
+            } else if detector_listo && !self.piso_conocido {
+                self.piso = self.cuadratico;
+                self.piso_conocido = true;
             } else if detector_listo {
                 self.piso =
                     self.cuadratico + self.coef_aprendizaje_piso * (self.piso - self.cuadratico);
-                self.piso_conocido = true;
             }
             if self.envolvente >= self.abrir {
                 if !self.abierta && !self.piso_conocido {
@@ -234,6 +236,10 @@ impl Pedal for Puerta {
             *l = (graves_l + agudos_l * agudos) * self.ganancia;
             *r = (graves_r + agudos_r * agudos) * self.ganancia;
         }
+    }
+
+    fn pulso(&self) -> [f32; 3] {
+        [self.ganancia, 0.0, 0.0]
     }
 }
 
@@ -474,5 +480,22 @@ mod tests {
             perdida_db < 1.0,
             "a 1.5 s (nota en -42 dB) la puerta ya la cortó: {perdida_db} dB"
         );
+    }
+
+    #[test]
+    fn la_primera_nota_suave_no_se_pierde() {
+        for silencio in [12_000, 48_000] {
+            let nota = cuerda(110.0, 0.5, 0.0, 24_000, FS);
+            let tope = pico(&nota);
+            let nota: Vec<f32> = nota.iter().map(|x| x * 0.00316 / tope).collect();
+            let mut senal = vec![0.0; silencio];
+            senal.extend_from_slice(&nota);
+            let mut pedal = Puerta::default();
+            listo(&mut pedal, FS, &[("umbral_db", -65.0), ("release_ms", 150.0)]);
+            let (mut izq, mut der) = (senal.clone(), senal);
+            procesar(&mut pedal, &mut izq, &mut der, 256);
+            let perdida = rms_db(&nota) - rms_db(&izq[silencio..]);
+            assert!(perdida < 1.5, "tras {silencio} muestras perdió {perdida:.1} dB");
+        }
     }
 }

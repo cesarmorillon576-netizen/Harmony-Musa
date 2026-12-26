@@ -12,9 +12,11 @@ pub mod granos;
 pub mod octavador;
 pub mod overdrive;
 pub mod phaser;
+pub mod pulsos;
 pub mod puerta;
 pub mod rampa;
 pub mod reverb;
+pub mod tono;
 pub mod tremolo;
 
 pub use cadena::Cadena;
@@ -25,6 +27,9 @@ pub trait Pedal: Send {
     fn reiniciar(&mut self);
     fn aplicar(&mut self, valores: &BTreeMap<String, f32>);
     fn procesar(&mut self, izq: &mut [f32], der: &mut [f32]);
+    fn pulso(&self) -> [f32; 3] {
+        [0.0; 3]
+    }
 }
 
 pub fn valor(valores: &BTreeMap<String, f32>, clave: &str, defecto: f32) -> f32 {
@@ -33,6 +38,10 @@ pub fn valor(valores: &BTreeMap<String, f32>, clave: &str, defecto: f32) -> f32 
 
 pub fn db_a_ganancia(db: f32) -> f32 {
     10f32.powf(db / 20.0)
+}
+
+pub fn pico_de(izq: &[f32], der: &[f32]) -> f32 {
+    izq.iter().chain(der).fold(0.0, |m, x| m.max(x.abs()))
 }
 
 pub struct PasaTodo;
@@ -53,6 +62,26 @@ pub mod pruebas {
     pub fn seno(frecuencia: f32, amplitud: f32, muestras: usize, fs: f32) -> Vec<f32> {
         (0..muestras)
             .map(|n| amplitud * (std::f32::consts::TAU * frecuencia * n as f32 / fs).sin())
+            .collect()
+    }
+
+    pub fn cuerda(hz: f32, fundamental: f32, siseo: f32, muestras: usize, fs: f32) -> Vec<f32> {
+        let armonicos = [fundamental, 1.0, 0.7, 0.5, 0.35, 0.25, 0.15];
+        let siseos = ruido(muestras, 7);
+        (0..muestras)
+            .map(|i| {
+                let t = i as f64 / f64::from(fs);
+                let suma: f32 = armonicos
+                    .iter()
+                    .enumerate()
+                    .map(|(k, a)| {
+                        let h = (k + 1) as f64;
+                        let f = f64::from(hz) * h * (1.0 + 0.00008 * h * h);
+                        a * (std::f64::consts::TAU * f * t + h * h).sin() as f32
+                    })
+                    .sum();
+                0.15 * suma * (-0.6 * t as f32).exp() + siseo * siseos[i]
+            })
             .collect()
     }
 
