@@ -197,8 +197,7 @@ impl Plugin for Musa {
                 .vigente()
                 .and_then(|i| presets.get(i))
                 .map_or(Gabinete::Guitarra, |p| p.gabinete);
-            self.cadena.fijar_gabinete(gabinete != Gabinete::Apagado);
-            self.cadena.fijar_tipo_gabinete(gabinete == Gabinete::Bajo);
+            self.cadena.fijar_modelo(gabinete);
         }
         let vigente = self.aplicador.vigente().map_or(-1, |v| v as i32);
         self.estado.vigente.store(vigente, Ordering::Relaxed);
@@ -209,10 +208,11 @@ impl Plugin for Musa {
         if self.entrada_mono {
             der.copy_from_slice(izq);
         }
-        let afinando = self.estado.afinando.load(Ordering::Relaxed) && self.params.editor_state.is_open();
+        let abierta = self.params.editor_state.is_open();
+        let afinando = abierta && self.estado.afinando.load(Ordering::Relaxed);
         self.cadena.fijar_silencio(afinando && self.estado.silenciar.load(Ordering::Relaxed));
-        self.cadena.procesar_con(izq, der, afinando.then_some(&*self.estado.escucha));
-        if self.params.editor_state.is_open() {
+        self.cadena.procesar_con(izq, der, abierta.then_some(&*self.estado.escucha));
+        if abierta {
             self.cadena.publicar(&self.estado.pulsos);
         }
         ProcessStatus::KeepAlive

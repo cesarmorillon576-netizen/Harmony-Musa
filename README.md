@@ -41,7 +41,7 @@ El **afinador** es cromático y sirve para guitarra y bajo. Escucha la señal an
 
 Si el instrumento entra por un solo canal de la interfaz, Musa usa ese canal y descarta el otro.
 
-El **gabinete** es un filtro que imita la respuesta de una bocina, para tocar directo a la interfaz sin amplificador. Hay bocina de guitarra y bocina de bajo, y cada preset guarda la suya. El botón de la cabecera cambia entre guitarra, bajo y apagado.
+El **gabinete** es un filtro que imita la respuesta de una bocina, para tocar directo a la interfaz sin amplificador. Hay cinco de guitarra (Clásico, Abierto, Brillante, Rockero y Moderno) y tres de bajo (Bajo clásico, Con pegada y Redondo), y cada preset guarda el suyo. El botón de la cabecera abre una ventana con todos y la opción de apagarlo.
 
 ### Detalles del procesamiento
 
@@ -124,7 +124,7 @@ cargo build --release -p musa-plugin --features standalone --bin musa   # Musa s
 cargo test --workspace                     # pruebas
 ```
 
-El proyecto tiene 256 pruebas automatizadas. Las marcadas con `#[ignore]` necesitan los servicios de IA en marcha o miden rendimiento.
+El proyecto tiene 264 pruebas automatizadas. Las marcadas con `#[ignore]` necesitan los servicios de IA en marcha o miden rendimiento.
 
 ## Rendimiento
 

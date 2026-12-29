@@ -20,8 +20,10 @@ use crate::{recargar_presets, Estado};
 
 mod escena;
 mod figuras;
+mod gabinetes;
 mod lienzo;
 mod oraculo;
+mod publico;
 #[cfg(test)]
 mod retrato;
 
@@ -99,10 +101,10 @@ fn fijar_preset(params: &MusaParams, setter: &ParamSetter, indice: i32) {
     setter.end_set_parameter(&params.preset);
 }
 
-fn cambiar_gabinete(params: &MusaParams, estado: &Estado, gui: &mut EstadoGui, indice: usize) {
+fn elegir_gabinete(params: &MusaParams, estado: &Estado, gui: &mut EstadoGui, indice: usize, gabinete: Gabinete) {
     if let Ok(mut presets) = params.presets.write() {
         if let Some(preset) = presets.get_mut(indice) {
-            preset.gabinete = preset.gabinete.siguiente();
+            preset.gabinete = gabinete;
             gui.sin_guardar.insert(preset.id.clone(), preset.nombre.clone());
         }
     }

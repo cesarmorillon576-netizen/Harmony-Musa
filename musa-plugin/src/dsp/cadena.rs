@@ -9,7 +9,9 @@ use super::compresor::Compresor;
 use super::delay::Delay;
 use super::eq::Eq;
 use super::flanger::Flanger;
-use super::gabinete::Gabinete;
+use musa_catalogo::Gabinete as Modelo;
+
+use super::gabinete::{Gabinete, MODELOS};
 use super::octavador::Octavador;
 use super::overdrive::Overdrive;
 use super::phaser::Phaser;
@@ -79,8 +81,8 @@ impl Eslabon {
 pub struct Cadena {
     eslabones: Vec<Eslabon>,
     gabinete: Eslabon,
-    tipos_gabinete: [BTreeMap<String, f32>; 2],
-    gabinete_bajo: bool,
+    tipos_gabinete: [BTreeMap<String, f32>; MODELOS.len()],
+    modelo: Modelo,
     seco_izq: Vec<f32>,
     seco_der: Vec<f32>,
     ganancia_entrada: Rampa,
@@ -239,8 +241,8 @@ impl Cadena {
                 .map(|_| Eslabon::nuevo(Box::new(PasaTodo)))
                 .collect(),
             gabinete: Eslabon::nuevo(Box::new(Gabinete::default())),
-            tipos_gabinete: [0.0, 1.0].map(|t| BTreeMap::from([("tipo".to_string(), t)])),
-            gabinete_bajo: false,
+            tipos_gabinete: std::array::from_fn(|t| BTreeMap::from([("tipo".to_string(), t as f32)])),
+            modelo: Modelo::Guitarra,
             seco_izq: Vec::new(),
             seco_der: Vec::new(),
             ganancia_entrada: Self::rampa_unitaria(),
@@ -303,10 +305,11 @@ impl Cadena {
         self.gabinete.encender(encendido);
     }
 
-    pub fn fijar_tipo_gabinete(&mut self, bajo: bool) {
-        if bajo != self.gabinete_bajo {
-            self.gabinete_bajo = bajo;
-            self.gabinete.pedal.aplicar(&self.tipos_gabinete[usize::from(bajo)]);
+    pub fn fijar_modelo(&mut self, modelo: Modelo) {
+        self.fijar_gabinete(modelo != Modelo::Apagado);
+        if let Some(cual) = MODELOS.iter().position(|m| *m == modelo && modelo != self.modelo) {
+            self.modelo = modelo;
+            self.gabinete.pedal.aplicar(&self.tipos_gabinete[cual]);
         }
     }
 
@@ -504,7 +507,7 @@ mod tests {
         let medir = |bajo: bool| {
             let mut cadena = Cadena::completa();
             cadena.preparar(FS, BLOQUE);
-            cadena.fijar_tipo_gabinete(bajo);
+            cadena.fijar_modelo(if bajo { Modelo::Bajo } else { Modelo::Guitarra });
             cadena.reiniciar();
             let mut izq = seno(41.2, 0.3, 48_000, FS);
             let mut der = izq.clone();
@@ -776,7 +779,6 @@ mod tests {
         assert!(leer(PedalId::Delay)[0] > 0.05 && (leer(PedalId::Delay)[1] - 0.2).abs() < 1e-3);
         assert!(leer(PedalId::Reverb)[0] > 0.01);
         assert_eq!(leer(PedalId::Chorus), [0.0; 3]);
-        assert_eq!(pulsos.ataques(), 1);
         assert!(pulsos.nivel() > 0.3);
     }
 

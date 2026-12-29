@@ -9,6 +9,7 @@ const CORTE_CINTA_HZ: f32 = 2_800.0;
 const CORTE_MODULADO_HZ: f32 = 6_000.0;
 const WOW_HZ: f32 = 0.5;
 const FLUTTER_HZ: f32 = 6.0;
+const VAIVEN_MAXIMO_S: f32 = 0.35;
 const MODULACION_HZ: f32 = 0.5;
 const MODULACION_MS: f32 = 3.0;
 
@@ -96,10 +97,8 @@ impl Delay {
                 (e, e)
             }
             Tipo::Cinta => {
-                let vaiven = 1.0
-                    + 0.003 * (TAU * self.fase_wow).sin()
-                    + 0.0008 * (TAU * self.fase_flutter).sin();
-                let e = leer_interpolado(linea, self.escritura, retardo * vaiven);
+                let vaiven = 0.003 * (TAU * self.fase_wow).sin() + 0.0008 * (TAU * self.fase_flutter).sin();
+                let e = leer_interpolado(linea, self.escritura, retardo + retardo.min(VAIVEN_MAXIMO_S * self.fs) * vaiven);
                 let f = &mut self.filtro_cinta[canal];
                 *f += (e - *f) * self.coef_cinta;
                 (*f, f.tanh())
@@ -360,6 +359,21 @@ mod tests {
             let pares = con(tipo as f32, TIPICO);
             comprobar_estable(&mut Delay::default(), &pares);
             comprobar_sin_asignaciones(&mut Delay::default(), &pares);
+        }
+    }
+
+    #[test]
+    fn la_cinta_no_desafina_los_ecos_largos() {
+        for ms in [350.0, 1_500.0] {
+            let mut pedal = Delay::default();
+            listo(&mut pedal, 48_000.0, &[("tiempo_ms", ms), ("realimentacion", 0.0), ("mezcla", 1.0), ("tipo", 1.0)]);
+            let seco = seno(1_000.0, 0.3, 288_000, 48_000.0);
+            let (mut izq, mut der) = (seco.clone(), seco.clone());
+            procesar(&mut pedal, &mut izq, &mut der, 256);
+            let eco: Vec<f32> = izq.iter().zip(&seco).map(|(a, b)| a - b).collect();
+            let cruces: Vec<f32> = (96_000..eco.len() - 1).filter(|i| eco[*i] < 0.0 && eco[i + 1] >= 0.0).map(|i| i as f32 + eco[i] / (eco[i] - eco[i + 1])).collect();
+            let peor = cruces.windows(11).map(|v| (1_200.0 * (480.0 / (v[10] - v[0])).log2()).abs()).fold(0.0, f32::max);
+            assert!(peor > 5.0 && peor < 30.0, "{ms} ms: {peor:.0} cents");
         }
     }
 

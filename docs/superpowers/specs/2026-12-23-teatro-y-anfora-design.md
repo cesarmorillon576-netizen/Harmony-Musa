@@ -9,7 +9,7 @@ La ventana es el programa de una obra: banda granate con el preset, un teatro qu
 ## Composición
 
 - **Arriba:** lira, MUSA, ganancia de entrada con púa, y los íconos de afinador, nuevo y recargar con su nombre al pasar el mouse.
-- **Banda:** ícono y nombre del preset, gabinete (guitarra, bajo, off) y Guardar, que solo aparece con cambios pendientes.
+- **Banda:** ícono y nombre del preset, gabinete (abre una ventana flotante con los ocho modelos y Off, que se queda abierta al elegir y cierra con Esc, clic afuera o el mismo botón) y Guardar, que solo aparece con cambios pendientes.
 - **Tres zonas:** lista de presets, ánfora con los 11 pedales, y perillas del pedal elegido con su interruptor.
 - El primer clic en una franja la elige. El segundo la prende o la apaga.
 - El afinador ocupa la zona de las perillas.
@@ -34,15 +34,16 @@ Cada pedal publica un pulso por bloque de audio, sin asignar memoria ni bloquear
 | Delay | cada eco cuando suena |
 | Reverb | el nivel de la cola |
 
-- Un detector de ataques lanza la ola que baja por el ánfora y se abre por las gradas. El ritmo sale de lo que se toca.
-- Las gradas muestran el volumen de entrada, con la marca del pico.
+- El público salta en las gradas con lo que se toca: graves a la izquierda, agudos a la derecha (24 bandas de 40 Hz a 3.5 kHz). El brinco nace junto al escenario y sube 12 ms por fila. En silencio se quedan sentados.
+- Los pedales prendidos responden todos a la vez, con un solo suavizado corto. Solo Delay y Reverb siguen después de la nota.
+- Los tipos de cada efecto se ven todos juntos, como botones arriba de las perillas.
 - Tras unos segundos de silencio aparece la lira en el escenario.
 - Un pedal apagado queda quieto.
 - La biblioteca de ventanas dibuja siempre a la velocidad de la pantalla, así que el ahorro en silencio queda fuera.
 
 ## Límites
 
-- El sonido no cambia: las huellas de las pruebas siguen iguales.
+- El rediseño visual no cambia el sonido. Los cambios de sonido van aparte, con sus propias pruebas.
 - El costo extra en el hilo de audio es menor a 1 % de un núcleo.
 - La versión oscura queda para después.
 

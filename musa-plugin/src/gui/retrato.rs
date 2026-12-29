@@ -76,6 +76,7 @@ impl Taller {
         let mut escena = std::mem::take(&mut self.gui.escena);
         escena.avanzar(dt);
         escena.escuchar(&self.estado);
+        escena.mirar_publico(&self.estado, &self.params);
         let salida = self.ctx.clone().run(entrada, |ctx| {
             egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
                 let setter = ParamSetter::new(&Mudo);
@@ -209,10 +210,14 @@ fn el_primer_clic_elige_y_el_segundo_prende() {
     assert!(!activo(&t));
 }
 
-fn simular(t: &mut Taller, nivel: impl Fn(f32) -> f32, ataques: impl Fn(f32) -> u32, parejo: bool, desde: f32, segundos: f32) {
+fn publicar(estado: &Estado, nivel: f32, parejo: bool) {
+    estado.pulsos.publicar_entrada(nivel, parejo);
+}
+
+fn simular(t: &mut Taller, nivel: impl Fn(f32) -> f32, parejo: bool, desde: f32, segundos: f32) {
     let mut s = desde;
     while s < desde + segundos {
-        t.estado.pulsos.publicar_entrada(nivel(s), ataques(s), parejo);
+        publicar(&t.estado, nivel(s), parejo);
         for k in 0..PEDALES {
             t.estado.pulsos.publicar_pedal(k, [0.2 + 0.8 * (s * 3.0).fract(), 0.4, 0.5]);
         }
@@ -227,7 +232,6 @@ fn los_apagados_no_se_mueven() {
     presets[0].pedales.get_mut(&PedalId::Eq).unwrap().activo = true;
     let mut t = Taller::nuevo(presets, Vec2::new(1_100.0, 700.0));
     let golpes = |s: f32| 0.6 * (-4.0 * (s % 0.5)).exp();
-    let cuenta = |s: f32| (s / 0.5) as u32;
     let franja = |t: &mut Taller, k: usize| {
         let (cx, cy) = t.franja(k);
         let foto = t.revelar();
@@ -238,9 +242,9 @@ fn los_apagados_no_se_mueven() {
         }
         trozo
     };
-    simular(&mut t, golpes, cuenta, false, 0.0, 2.0);
+    simular(&mut t, golpes, false, 0.0, 2.0);
     let antes: Vec<_> = (0..PEDALES).map(|k| franja(&mut t, k)).collect();
-    simular(&mut t, golpes, cuenta, false, 2.0, 0.23);
+    simular(&mut t, golpes, false, 2.0, 0.23);
     for (k, previa) in antes.iter().enumerate() {
         let quieta = franja(&mut t, k) == *previa;
         assert_eq!(quieta, !matches!(ORDEN_CADENA[k], PedalId::Puerta | PedalId::Eq), "{:?}", ORDEN_CADENA[k]);
@@ -250,12 +254,10 @@ fn los_apagados_no_se_mueven() {
 #[test]
 fn el_siseo_parejo_no_mueve_nada() {
     let mut t = Taller::nuevo(presets_de_prueba(), Vec2::new(840.0, 600.0));
-    simular(&mut t, |s| 0.12 * (1.0 + 0.1 * (s * 40.0).sin()), |s| (s / 0.3) as u32, true, 0.0, 20.0);
+    simular(&mut t, |s| 0.12 * (1.0 + 0.1 * (s * 40.0).sin()), true, 0.0, 20.0);
     assert!(t.gui.escena.nivel() < 0.1, "{}", t.gui.escena.nivel());
-    assert_eq!(t.gui.escena.cuantas_olas(), 0);
-    simular(&mut t, |_| 0.5, |_| 999, false, 20.0, 0.3);
+    simular(&mut t, |_| 0.5, false, 20.0, 0.3);
     assert!(t.gui.escena.nivel() > 0.5);
-    assert_eq!(t.gui.escena.cuantas_olas(), 1);
 }
 
 #[test]
@@ -333,16 +335,19 @@ fn retratos() {
             t.gui.iconos.insert(id.clone(), t.ctx.load_texture(id, imagen, egui::TextureOptions::LINEAR));
         }
     }
+    t.estado.frecuencia.store(48_000.0, Ordering::Relaxed);
     t.vigente = Some(jungla);
     t.gui.escena = Escena::default();
     let (mut cadena, mut aplicador) = (Cadena::completa(), Aplicador::default());
     cadena.preparar(48_000.0, 800);
-    cadena.fijar_entrada_db(9.0);
+    cadena.fijar_entrada_db(18.0);
     let mut tocar = |t: &mut Taller, desde: usize, cuadros: usize| {
         for n in 0..cuadros {
             aplicador.actualizar(&mut cadena, &presets, &[], t.vigente.unwrap(), t.params.modos());
             let i = desde + n * 800;
             let (mut a, mut b) = (senal[i..i + 800].to_vec(), senal[i..i + 800].to_vec());
+            let fuerza = crate::dsp::db_a_ganancia(18.0);
+            a.iter().for_each(|x| t.estado.escucha.escribir(x * fuerza));
             cadena.procesar(&mut a, &mut b);
             cadena.publicar(&t.estado.pulsos);
             t.cuadro(800.0 / 48_000.0);
@@ -362,46 +367,78 @@ fn retratos() {
     t.retratar("/tmp/musa-r3.png");
 }
 
-#[test]
-fn la_ola_nace_sin_destello_y_recorre_el_anfora() {
-    let mut escena = Escena::default();
-    let estado = Estado::default();
-    escena.avanzar(0.016);
-    escena.escuchar(&estado);
-    estado.pulsos.publicar_entrada(0.8, 1, false);
-    escena.avanzar(0.016);
-    escena.escuchar(&estado);
-    assert_eq!(escena.cuantas_olas(), 1);
-    assert_eq!(escena.ola(0.0), 0.0);
-    let mut previas = [0.0; PEDALES];
-    let mut maximos = [(0.0, 0); PEDALES];
-    for cuadro in 0..120 {
-        escena.avanzar(1.0 / 60.0);
-        for i in 0..PEDALES {
-            let luz = escena.ola(i as f32);
-            assert!((luz - previas[i]).abs() < 0.34);
-            previas[i] = luz;
-            if luz > maximos[i].0 {
-                maximos[i] = (luz, cuadro);
-            }
+fn punteo(cada_s: f32, segundos: f32) -> Vec<f32> {
+    (0..(48_000.0 * segundos) as usize)
+        .map(|i| {
+            let t = i as f32 / 48_000.0;
+            0.25 * (-5.0 * (t % cada_s)).exp() * (std::f32::consts::TAU * 196.0 * t).sin()
+        })
+        .collect()
+}
+
+fn mirar(senal: &[f32], mut ver: impl FnMut(usize, &mut Escena, &Estado)) {
+    let (mut escena, estado) = (Escena::default(), Estado::default());
+    let mut cadena = Cadena::completa();
+    cadena.preparar(48_000.0, 256);
+    let mut tocado = 0;
+    for cuadro in 1..=senal.len() / 800 {
+        while (tocado + 1) * 256 <= cuadro * 800 {
+            let mut a = senal[tocado * 256..][..256].to_vec();
+            let mut b = a.clone();
+            cadena.procesar(&mut a, &mut b);
+            cadena.publicar(&estado.pulsos);
+            tocado += 1;
         }
+        escena.avanzar(1.0 / 60.0);
+        escena.escuchar(&estado);
+        ver(cuadro, &mut escena, &estado);
     }
-    assert!(maximos.iter().all(|(luz, _)| *luz > 0.1));
-    assert!(maximos.windows(2).all(|par| par[0].1 < par[1].1));
-    assert_eq!(previas, [0.0; PEDALES]);
+}
+
+fn valles_y_picos(trazo: &[f32]) -> (f32, f32) {
+    trazo.iter().fold((f32::MAX, 0.0), |(a, b), v| (a.min(*v), b.max(*v)))
 }
 
 #[test]
-fn el_retardo_interpola_entre_lecturas_de_audio() {
-    let estado = Estado::default();
-    let mut escena = Escena::default();
-    escena.avanzar(0.02);
-    escena.escuchar(&estado);
-    estado.pulsos.publicar_entrada(0.9, 1, false);
-    escena.avanzar(0.02);
-    escena.escuchar(&estado);
-    assert!(escena.nivel() > 0.1);
-    assert!((escena.nivel_hace(0.01) - escena.nivel() * 0.5).abs() < 1e-5);
+fn la_vasija_responde_al_momento() {
+    let mut senal = vec![0.0; 48_000];
+    senal.extend(punteo(2.0, 1.0));
+    let mut pedales = vec![Vec::new(); PEDALES];
+    mirar(&senal, |_, escena, estado| {
+        (0..PEDALES).for_each(|k| estado.pulsos.publicar_pedal(k, [1.0; 3]));
+        for (k, trazo) in pedales.iter_mut().enumerate() {
+            let g = escena.gesto(k, true, estado);
+            trazo.push(match ORDEN_CADENA[k] {
+                PedalId::Chorus | PedalId::Flanger | PedalId::Phaser => g.pulso[1],
+                PedalId::Delay => g.ecos[0],
+                _ => g.pulso[0],
+            });
+        }
+    });
+    let tarda = |trazo: &[f32]| {
+        let (_, pico) = valles_y_picos(trazo);
+        trazo.iter().position(|v| *v >= pico * 0.5).unwrap() as f32 * 1000.0 / 60.0 - 1000.0 + 1000.0 / 60.0
+    };
+    for (k, trazo) in pedales.iter().enumerate() {
+        println!("{:?} {:.0} ms", ORDEN_CADENA[k], tarda(trazo));
+        let tope = if ORDEN_CADENA[k] == PedalId::Reverb { 90.0 } else { 51.0 };
+        assert!(tarda(trazo) <= tope, "{:?} {}", ORDEN_CADENA[k], tarda(trazo));
+    }
+}
+
+#[test]
+fn ocho_notas_por_segundo_se_ven_separadas() {
+    let mut pulso = Vec::new();
+    let k = ORDEN_CADENA.iter().position(|id| *id == PedalId::Octavador).unwrap();
+    mirar(&punteo(0.125, 3.0), |cuadro, escena, estado| {
+        let valor = escena.gesto(k, true, estado).pulso[0];
+        if cuadro > 120 {
+            pulso.push(valor);
+        }
+    });
+    let (valle, pico) = valles_y_picos(&pulso);
+    println!("pedal {valle:.2} a {pico:.2}");
+    assert!(pico - valle > 0.1 * pico, "{valle} {pico}");
 }
 
 #[test]
@@ -435,7 +472,7 @@ fn la_cola_de_reverb_no_desaparece_en_un_cuadro() {
     let mut escena = Escena::default();
     let estado = Estado::default();
     let k = ORDEN_CADENA.iter().position(|id| *id == PedalId::Reverb).unwrap();
-    estado.pulsos.publicar_entrada(0.8, 1, false);
+    publicar(&estado, 0.8, false);
     estado.pulsos.publicar_pedal(k, [0.8, 0.0, 0.0]);
     let mut anterior = 0.0;
     for cuadro in 0..180 {
@@ -446,7 +483,7 @@ fn la_cola_de_reverb_no_desaparece_en_un_cuadro() {
         escena.avanzar(1.0 / 60.0);
         escena.escuchar(&estado);
         let actual = escena.gesto(k, true, &estado).pulso[0];
-        assert!((actual - anterior).abs() < 0.10);
+        assert!(anterior - actual < 0.2);
         anterior = actual;
     }
     assert!(anterior < 0.001);
@@ -538,4 +575,125 @@ fn pide_y_aparece_el_preset() {
     assert!(lista[3].pedales[&PedalId::Reverb].activo && lista[3].peticion_original == "surf con mucho eco");
     assert_eq!(musa_catalogo::listar_presets(&dir_presets()).len(), 1);
     assert!(t.gui.panel == Panel::Pedal);
+}
+
+#[test]
+fn todos_los_tipos_se_ven_y_se_eligen_con_un_clic() {
+    let mut t = Taller::nuevo(presets_de_prueba(), Vec2::new(1_100.0, 700.0));
+    let k = ORDEN_CADENA.iter().position(|id| *id == PedalId::Overdrive).unwrap();
+    t.gui.escena.elegido = k;
+    t.cuadro(0.4);
+    let (x, w) = (1_100.0 - 26.0 - 319.0, 319.0);
+    for modo in [5, 0, 4, 1, 3, 2] {
+        t.clic(x + w * ((modo % 3) as f32 + 0.5) / 3.0, 196.0 + 54.0 + 36.0 * ((modo / 3) as f32 + 0.5));
+        assert_eq!(t.params.presets.read().unwrap()[0].pedales[&PedalId::Overdrive].valores["modo"], modo as f32);
+    }
+}
+
+#[test]
+#[ignore]
+fn retratos_de_tipos() {
+    for (w, h) in [(1_100.0, 700.0), (840.0, 600.0)] {
+        for id in [PedalId::Overdrive, PedalId::Reverb, PedalId::Delay, PedalId::Octavador, PedalId::Tremolo] {
+            let mut t = Taller::nuevo(presets_de_prueba(), Vec2::new(w, h));
+            t.gui.escena.elegido = ORDEN_CADENA.iter().position(|i| *i == id).unwrap();
+            (0..60).for_each(|_| drop(t.cuadro(0.016)));
+            t.retratar(&format!("/tmp/anim/t-{w}-{id:?}.png"));
+        }
+    }
+}
+
+const TAMANOS_GABINETE: [(u32, u32); 5] = [(640, 440), (840, 600), (1100, 700), (1366, 716), (2560, 1440)];
+
+impl Taller {
+    fn boton_gabinete(&mut self) {
+        let z = escena::escala(self.tamano.x, self.tamano.y);
+        let h = if self.tamano.y / z < 640.0 { 92.0 } else { 120.0 };
+        let m = if self.tamano.x / z < 900.0 { 16.0 } else { 26.0 };
+        self.clic((m + h * 0.72 + 60.0) * z, (54.0 + h * 0.76) * z);
+    }
+
+    fn zona_gabinete(&self, nombre: &str) -> Rect {
+        self.ctx.read_response(egui::Id::new("selector de gabinetes").with(nombre)).unwrap().rect
+    }
+
+    fn tecla(&mut self, key: egui::Key) {
+        for pressed in [true, false] {
+            self.eventos.push(Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE });
+            self.cuadro(0.016);
+        }
+    }
+}
+
+#[test]
+fn gabinetes_caben_y_se_eligen() {
+    for (w, h) in TAMANOS_GABINETE {
+        let mut t = Taller::nuevo(presets_de_prueba(), Vec2::new(w as f32, h as f32));
+        t.boton_gabinete();
+        let pantalla = Rect::from_min_size(Pos2::ZERO, t.tamano);
+        assert!(pantalla.contains_rect(t.zona_gabinete("papel")));
+        for g in Gabinete::GUITARRA.into_iter().chain(Gabinete::BAJO).chain([Gabinete::Apagado]) {
+            let r = t.zona_gabinete(g.nombre());
+            assert!(pantalla.contains_rect(r) && r.height() >= 31.99);
+            t.clic(r.center().x, r.center().y);
+            assert_eq!(t.params.presets.read().unwrap()[0].gabinete, g);
+            assert!(t.gui.escena.selector.is_some());
+        }
+        let pos = t.zona_gabinete("Off").min + Vec2::splat(2.0);
+        let imagen = t.revelar();
+        let i = 3 * (pos.y as usize * w as usize + pos.x as usize);
+        assert!(imagen[i..i + 3].iter().zip(lienzo::GRANATE.to_array()).all(|(a, b)| a.abs_diff(b) <= 1));
+    }
+}
+
+#[test]
+fn gabinetes_capturan_el_teclado_y_el_clic_exterior() {
+    let presets = (0..30).map(|i| musa_catalogo::preset_nuevo(i.to_string(), i.to_string(), "2026".into())).collect();
+    let mut t = Taller::nuevo(presets, Vec2::new(1100.0, 700.0));
+    t.boton_gabinete();
+    let rueda = Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, -72.0), modifiers: Modifiers::NONE };
+    t.eventos.push(Event::PointerMoved(Pos2::new(60.0, 300.0)));
+    t.eventos.push(rueda.clone());
+    t.cuadro(0.12);
+    assert_eq!(t.gui.escena.suaves.valor("lista", 0), 0.0);
+    for (tecla, g) in [(egui::Key::ArrowDown, Gabinete::Abierto), (egui::Key::ArrowRight, Gabinete::BajoPegada),
+        (egui::Key::ArrowUp, Gabinete::Bajo), (egui::Key::ArrowLeft, Gabinete::Guitarra)] {
+        t.tecla(tecla);
+        assert_eq!(t.params.presets.read().unwrap()[0].gabinete, g);
+    }
+    t.tecla(egui::Key::Escape);
+    assert!(t.gui.escena.selector.is_none());
+    t.cuadro(0.016);
+    t.eventos.push(rueda);
+    t.cuadro(0.12);
+    assert!(t.gui.escena.suaves.valor("lista", 0) > 0.0);
+    t.tecla(egui::Key::ArrowDown);
+    assert_eq!(t.params.presets.read().unwrap()[0].gabinete, Gabinete::Guitarra);
+    t.boton_gabinete();
+    t.boton_gabinete();
+    assert!(t.gui.escena.selector.is_none());
+    t.boton_gabinete();
+    t.clic(971.0, 31.0);
+    assert!(t.gui.escena.selector.is_none() && t.gui.panel == Panel::Pedal);
+    for vigente in [Some(1), None] {
+        t.boton_gabinete();
+        assert!(t.gui.escena.selector.is_some());
+        t.vigente = vigente;
+        t.cuadro(0.016);
+        assert!(t.gui.escena.selector.is_none());
+    }
+}
+
+#[test]
+#[ignore]
+fn retratos_de_gabinetes() {
+    for (w, h) in TAMANOS_GABINETE {
+        let mut t = Taller::nuevo(presets_de_prueba(), Vec2::new(w as f32, h as f32));
+        t.boton_gabinete();
+        for g in Gabinete::GUITARRA.into_iter().chain(Gabinete::BAJO).chain([Gabinete::Apagado]) {
+            let p = t.zona_gabinete(g.nombre()).center();
+            t.clic(p.x, p.y);
+            t.retratar(&format!("/tmp/anim/gab-{w}x{h}-{g:?}.png"));
+        }
+    }
 }

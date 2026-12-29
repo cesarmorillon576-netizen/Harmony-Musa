@@ -31,8 +31,16 @@ impl Escucha {
     }
 
     pub fn ultimas(&self, fs: f32) -> Vec<f32> {
-        let n = (VENTANA_GRUESA * salto(fs)).min(CAPACIDAD / 2);
-        let fin = self.escritura.load(Ordering::Acquire);
+        self.recientes(VENTANA_GRUESA * salto(fs))
+    }
+
+    pub fn escritas(&self) -> usize {
+        self.escritura.load(Ordering::Acquire)
+    }
+
+    pub fn recientes(&self, cuantas: usize) -> Vec<f32> {
+        let n = cuantas.min(CAPACIDAD / 2);
+        let fin = self.escritas();
         (0..n)
             .map(|k| f32::from_bits(self.muestras[fin.wrapping_sub(n - k) % CAPACIDAD].load(Ordering::Relaxed)))
             .collect()

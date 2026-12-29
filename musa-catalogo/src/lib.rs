@@ -83,17 +83,48 @@ pub struct Preset {
 pub enum Gabinete {
     #[default]
     Guitarra,
+    Abierto,
+    Brillante,
+    Rockero,
+    Moderno,
     Bajo,
+    BajoPegada,
+    BajoRedondo,
     Apagado,
 }
 
 impl Gabinete {
-    pub fn siguiente(self) -> Self {
+    pub const GUITARRA: [Self; 5] = [Self::Guitarra, Self::Abierto, Self::Brillante, Self::Rockero, Self::Moderno];
+    pub const BAJO: [Self; 3] = [Self::Bajo, Self::BajoPegada, Self::BajoRedondo];
+
+    pub fn nombre(self) -> &'static str {
         match self {
-            Gabinete::Guitarra => Gabinete::Bajo,
-            Gabinete::Bajo => Gabinete::Apagado,
-            Gabinete::Apagado => Gabinete::Guitarra,
+            Self::Guitarra => "Clásico",
+            Self::Abierto => "Abierto",
+            Self::Brillante => "Brillante",
+            Self::Rockero => "Rockero",
+            Self::Moderno => "Moderno",
+            Self::Bajo => "Bajo clásico",
+            Self::BajoPegada => "Con pegada",
+            Self::BajoRedondo => "Redondo",
+            Self::Apagado => "Off",
         }
+    }
+
+    pub fn bocinas(self) -> (usize, u8) {
+        match self {
+            Self::Guitarra | Self::Abierto => (1, 12),
+            Self::Brillante => (2, 12),
+            Self::Rockero | Self::Moderno => (4, 12),
+            Self::Bajo => (2, 10),
+            Self::BajoPegada => (4, 10),
+            Self::BajoRedondo => (1, 15),
+            Self::Apagado => (0, 0),
+        }
+    }
+
+    pub fn es_bajo(self) -> bool {
+        Self::BAJO.contains(&self)
     }
 }
 

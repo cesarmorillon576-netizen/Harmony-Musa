@@ -2,12 +2,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use musa_catalogo::PEDALES;
 
-const ATAQUE_RAPIDO_MS: f32 = 30.0;
-const ATAQUE_LENTO_MS: f32 = 60.0;
-const CAIDA_MS: f32 = 140.0;
-const RAZON_ATAQUE: f32 = 1.5;
-const PISO_ATAQUE: f32 = 0.008;
-const ESPERA_MS: f32 = 90.0;
+const CAIDA_MS: f32 = 30.0;
 const FS_FONDO: f32 = 4_000.0;
 const CORTE_FONDO_HZ: f32 = 1_000.0;
 const VENTANA_FONDO: usize = 384;
@@ -104,7 +99,6 @@ fn claridad(v: &[f32; VENTANA_FONDO]) -> f32 {
 #[derive(Default)]
 pub struct Pulsos {
     nivel: AtomicU32,
-    ataques: AtomicU32,
     parejo: AtomicBool,
     pedales: [[AtomicU32; 3]; PEDALES],
 }
@@ -112,10 +106,6 @@ pub struct Pulsos {
 impl Pulsos {
     pub fn nivel(&self) -> f32 {
         f32::from_bits(self.nivel.load(Ordering::Relaxed))
-    }
-
-    pub fn ataques(&self) -> u32 {
-        self.ataques.load(Ordering::Relaxed)
     }
 
     pub fn parejo(&self) -> bool {
@@ -132,22 +122,14 @@ impl Pulsos {
         }
     }
 
-    pub fn publicar_entrada(&self, nivel: f32, ataques: u32, parejo: bool) {
+    pub fn publicar_entrada(&self, nivel: f32, parejo: bool) {
         self.nivel.store(nivel.to_bits(), Ordering::Relaxed);
-        self.ataques.store(ataques, Ordering::Relaxed);
         self.parejo.store(parejo, Ordering::Relaxed);
     }
 }
 
 pub struct Oido {
-    rapida: f32,
-    lenta: f32,
     nivel: f32,
-    espera: usize,
-    espera_total: usize,
-    ataques: u32,
-    coef_rapida: f32,
-    coef_lenta: f32,
     coef_caida: f32,
     fondo: Fondo,
 }
@@ -155,14 +137,7 @@ pub struct Oido {
 impl Default for Oido {
     fn default() -> Self {
         let mut oido = Self {
-            rapida: 0.0,
-            lenta: 0.0,
             nivel: 0.0,
-            espera: 0,
-            espera_total: 0,
-            ataques: 0,
-            coef_rapida: 0.0,
-            coef_lenta: 0.0,
             coef_caida: 0.0,
             fondo: Fondo::default(),
         };
@@ -173,31 +148,19 @@ impl Default for Oido {
 
 impl Oido {
     pub fn preparar(&mut self, fs: f32) {
-        let coef = |ms: f32| (-1.0 / (ms / 1000.0 * fs)).exp();
-        self.coef_rapida = coef(ATAQUE_RAPIDO_MS);
-        self.coef_lenta = coef(ATAQUE_LENTO_MS);
-        self.coef_caida = coef(CAIDA_MS);
+        self.coef_caida = (-1.0 / (CAIDA_MS / 1000.0 * fs)).exp();
         self.fondo.preparar(fs);
-        self.espera_total = (ESPERA_MS / 1000.0 * fs) as usize;
     }
 
     pub fn escuchar(&mut self, muestras: &[f32]) {
         for x in muestras {
             self.fondo.escuchar(*x);
-            let x = x.abs();
-            self.nivel = x.max(self.nivel * self.coef_caida);
-            self.rapida = x.max(self.rapida * self.coef_rapida);
-            self.lenta = self.rapida + self.coef_lenta * (self.lenta - self.rapida);
-            self.espera = self.espera.saturating_sub(1);
-            if self.espera == 0 && self.rapida > PISO_ATAQUE && self.rapida > RAZON_ATAQUE * self.lenta {
-                self.ataques = self.ataques.wrapping_add(1);
-                self.espera = self.espera_total;
-            }
+            self.nivel = x.abs().max(self.nivel * self.coef_caida);
         }
     }
 
     pub fn publicar(&self, pulsos: &Pulsos) {
-        pulsos.publicar_entrada(self.nivel, self.ataques, self.fondo.parejo);
+        pulsos.publicar_entrada(self.nivel, self.fondo.parejo);
     }
 }
 
@@ -206,43 +169,6 @@ mod tests {
     use super::*;
 
     const FS: f32 = 48_000.0;
-
-    fn puas(cada_s: f32, segundos: f32, nivel: f32, hz: f32) -> Vec<f32> {
-        (0..(FS * segundos) as usize)
-            .map(|i| {
-                let t = i as f32 / FS;
-                nivel * (-5.0 * (t % cada_s)).exp() * (std::f32::consts::TAU * hz * t).sin()
-            })
-            .collect()
-    }
-
-    fn contar(senal: &[f32]) -> u32 {
-        let mut oido = Oido::default();
-        senal.chunks(256).for_each(|b| oido.escuchar(b));
-        oido.ataques
-    }
-
-    #[test]
-    fn cuenta_cada_golpe_de_pua() {
-        assert_eq!(contar(&puas(0.5, 4.0, 0.3, 196.0)), 8);
-        assert_eq!(contar(&puas(0.25, 4.0, 0.1, 82.4)), 16);
-        assert_eq!(contar(&puas(0.6, 6.0, 0.5, 41.2)), 10);
-    }
-
-    #[test]
-    fn una_nota_larga_es_un_solo_golpe() {
-        let sostenida: Vec<f32> = (0..96_000)
-            .map(|i| 0.3 * (std::f32::consts::TAU * 82.4 * i as f32 / FS).sin())
-            .collect();
-        assert_eq!(contar(&sostenida), 1);
-    }
-
-    #[test]
-    fn el_silencio_y_el_siseo_no_cuentan() {
-        assert_eq!(contar(&[0.0; 48_000]), 0);
-        let siseo: Vec<f32> = crate::dsp::pruebas::ruido(96_000, 4).iter().map(|x| x * 0.005).collect();
-        assert_eq!(contar(&siseo), 0);
-    }
 
     fn veces_parejo(senal: &[f32]) -> f32 {
         let mut oido = Oido::default();

@@ -353,7 +353,9 @@ fn el_gabinete_viaja_con_el_preset() {
     let mut bajo = preset_de_prueba("y", "2026");
     bajo.gabinete = Gabinete::Bajo;
     assert!(serde_json::to_string(&bajo).unwrap().contains("\"gabinete\":\"bajo\""));
-    assert_eq!(Gabinete::Guitarra.siguiente(), Gabinete::Bajo);
-    assert_eq!(Gabinete::Bajo.siguiente(), Gabinete::Apagado);
-    assert_eq!(Gabinete::Apagado.siguiente(), Gabinete::Guitarra);
+    for g in Gabinete::GUITARRA.into_iter().chain(Gabinete::BAJO).chain([Gabinete::Apagado]) {
+        let texto = serde_json::to_string(&g).unwrap();
+        assert_eq!(serde_json::from_str::<Gabinete>(&texto).unwrap(), g);
+        assert_eq!(g.es_bajo(), texto.starts_with("\"bajo"));
+    }
 }

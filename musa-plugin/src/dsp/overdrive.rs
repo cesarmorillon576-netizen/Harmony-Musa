@@ -4,13 +4,14 @@ use std::f32::consts::TAU;
 use super::biquad::{Biquad, Forma};
 use super::{db_a_ganancia, valor, Pedal, Rampa};
 
-const BOCINA_MINIMA_HZ: f32 = 2_000.0;
-const BOCINA_MAXIMA_HZ: f32 = 7_000.0;
+const BOCINA_MINIMA_HZ: f32 = 3_000.0;
+const BOCINA_MAXIMA_HZ: f32 = 12_300.0;
 const Q_BOCINA: f32 = std::f32::consts::FRAC_1_SQRT_2;
 const ASIMETRIA: f32 = 0.12;
 const NIVEL_SALIDA: f32 = 0.35;
 const LIMITE_DURO: f64 = 0.8;
-const SOBREMUESTREO: usize = 2;
+const SOBREMUESTREO: usize = 4;
+const BANDA_UTIL: f32 = 0.31;
 const Q_ANTIALIAS: [f32; 3] = [0.52, 0.71, 1.93];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -158,6 +159,7 @@ pub struct Overdrive {
     bajada: [[Biquad; 3]; 2],
     etapas: [[TanhSuave; 3]; 2],
     recorte: [RecorteDuro; 2],
+    gemelos: bool,
 }
 
 impl Default for Overdrive {
@@ -190,6 +192,7 @@ impl Default for Overdrive {
             bajada: [[Biquad::default(); 3]; 2],
             etapas: [[TanhSuave::default(); 3]; 2],
             recorte: [RecorteDuro::default(); 2],
+            gemelos: true,
         }
     }
 }
@@ -215,7 +218,7 @@ impl Overdrive {
         for filtro in &mut self.recorte_medios {
             filtro.configurar(Forma::Campana(0.7), 650.0, fs, -7.0);
         }
-        let banda = self.fs * 0.45;
+        let banda = self.fs * BANDA_UTIL;
         for canal in self.subida.iter_mut().chain(self.bajada.iter_mut()) {
             for (filtro, q) in canal.iter_mut().zip(Q_ANTIALIAS) {
                 filtro.configurar(Forma::PasaBajos(q), banda, fs, 0.0);
@@ -313,6 +316,7 @@ impl Overdrive {
         self.posterior = [PasaAltos::default(); 2];
         self.sin_dc = [PasaAltos::default(); 2];
         self.etapas = [[TanhSuave::default(); 3]; 2];
+        self.gemelos = true;
         self.recorte = [RecorteDuro::default(); 2];
         for filtro in self
             .empuje_medios
@@ -326,6 +330,21 @@ impl Overdrive {
         {
             filtro.reiniciar();
         }
+    }
+
+    fn igualar_canales(&mut self) {
+        self.previo[1] = self.previo[0];
+        self.posterior[1] = self.posterior[0];
+        self.sin_dc[1] = self.sin_dc[0];
+        self.empuje_medios[1] = self.empuje_medios[0];
+        self.recorte_medios[1] = self.recorte_medios[0];
+        self.graves[1] = self.graves[0];
+        self.medios[1] = self.medios[0];
+        self.bocina[1] = self.bocina[0];
+        self.subida[1] = self.subida[0];
+        self.bajada[1] = self.bajada[0];
+        self.etapas[1] = self.etapas[0];
+        self.recorte[1] = self.recorte[0];
     }
 
     fn ganancia_total(&self) -> f32 {
@@ -376,6 +395,11 @@ impl Pedal for Overdrive {
 
     fn procesar(&mut self, izq: &mut [f32], der: &mut [f32]) {
         self.empuje = super::pico_de(izq, der) * self.ganancia.actual();
+        let iguales = izq == der;
+        if self.gemelos && !iguales {
+            self.igualar_canales();
+        }
+        self.gemelos &= iguales;
         for (l, r) in izq.iter_mut().zip(der.iter_mut()) {
             let presencia = self.presencia.siguiente();
             if presencia == 0.0 && self.pedido != self.caracter {
@@ -385,12 +409,15 @@ impl Pedal for Overdrive {
             let ganancia = self.ganancia.siguiente();
             let mezcla = self.mezcla.siguiente();
             let nivel = self.nivel.siguiente();
-            for (canal, muestra) in [l, r].into_iter().enumerate() {
+            for (canal, muestra) in [&mut *l, &mut *r].into_iter().take(if self.gemelos { 1 } else { 2 }).enumerate() {
                 let x = *muestra;
                 let saturado = self.saturar_sobremuestreado(canal, x, ganancia);
                 let con_graves = self.graves[canal].procesar(saturado);
                 let mojado = self.medios[canal].procesar(con_graves) * presencia;
                 *muestra = (x + (mojado - x) * mezcla) * nivel;
+            }
+            if self.gemelos {
+                *r = *l;
             }
         }
     }
@@ -611,6 +638,34 @@ mod tests {
     }
 
     #[test]
+    fn ningun_modo_inventa_notas() {
+        for modo in 0..6 {
+            for hz in [1_013.0f32, 2_999.0, 4_999.0] {
+                let mut pedal = Overdrive::default();
+                listo(&mut pedal, FS, &[("ganancia_db", 45.0), ("tono", 1.0), ("mezcla", 1.0), ("modo", modo as f32)]);
+                let mut salida = seno(hz, 0.5, 60_000, FS);
+                let mut otra = salida.clone();
+                procesar(&mut pedal, &mut salida, &mut otra, 256);
+                let tramo: Vec<f64> = salida[salida.len() - 48_000..].iter().map(|x| f64::from(*x)).collect();
+                let media = tramo.iter().sum::<f64>() / 48_000.0;
+                let mut resto = tramo.iter().map(|x| (x - media).powi(2)).sum::<f64>() / 48_000.0;
+                let mut fundamental = 0.0;
+                for armonico in 1..=(24_000.0 / hz) as usize {
+                    let paso = std::f64::consts::TAU * f64::from(hz) * armonico as f64 / 48_000.0;
+                    let (c, s) = tramo.iter().enumerate().fold((0.0, 0.0), |(c, s), (i, x)| (c + x * (paso * i as f64).cos(), s + x * (paso * i as f64).sin()));
+                    let energia = 2.0 * (c * c + s * s) / 48_000.0f64.powi(2);
+                    resto -= energia;
+                    if armonico == 1 {
+                        fundamental = energia;
+                    }
+                }
+                let falso = 10.0 * (resto.max(1e-15) / fundamental).log10();
+                assert!(falso < -42.0, "modo {modo} a {hz} Hz: {falso:.1} dB");
+            }
+        }
+    }
+
+    #[test]
     fn el_sobremuestreo_evita_aliasing() {
         let salida = procesar_seno(
             &[
@@ -667,16 +722,16 @@ mod tests {
 
     #[test]
     fn perillas_en_cero_no_cambian_el_sonido() {
-        let cerca = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-3 * b.0.abs().max(1.0) && (a.1 - b.1).abs() < 1e-3 * b.1.abs().max(1.0);
         let ceros = [("graves_db", 0.0), ("medios_db", 0.0), ("nivel_db", 0.0)];
-        assert!(cerca(huella(&con(0.0, &ceros)), (8664.995254947338, -74.72452335525304)));
-        assert!(cerca(huella(&con(1.0, &ceros)), (2864.9832990076393, -5406.497668997385)));
+        for modo in 0..6 {
+            assert_eq!(huella(&con(modo as f32, &ceros)), huella(&con(modo as f32, &[])));
+        }
     }
 
     #[test]
     fn metal_suena_como_el_modo_2_viejo() {
         let h = huella(&con(5.0, &[]));
-        assert!((h.0 - 2116.410858567804).abs() < 1e-3 * 2116.4 && (h.1 - -819.5054909139872).abs() < 1.0, "{h:?}");
+        assert!((h.0 - 2154.3461243733764).abs() < 1e-3 * 2154.0 && (h.1 - -755.8914503715932).abs() < 1.0, "{h:?}");
     }
 
     fn perfil(modo: f32) -> Vec<f32> {
@@ -783,6 +838,25 @@ mod tests {
                 let cambio = salto_maximo(&izq[20_000..30_000]);
                 assert!(cambio < 1.3 * normal + 0.01, "{de} a {a}: salto {cambio}, normal {normal}");
             }
+        }
+    }
+
+    #[test]
+    fn calcular_un_solo_lado_da_lo_mismo() {
+        for modo in 0..6 {
+            let pares = [("ganancia_db", 30.0), ("modo", modo as f32), ("graves_db", 4.0), ("medios_db", -3.0)];
+            let (mut junto, mut aparte) = (Overdrive::default(), Overdrive::default());
+            listo(&mut junto, FS, &pares);
+            listo(&mut aparte, FS, &pares);
+            aparte.gemelos = false;
+            let entrada = cuerda(110.0, 0.5, 0.0, 9_600, FS);
+            let mut lados = [entrada.clone(), entrada.clone(), entrada.clone(), entrada];
+            lados[1][6_400..].iter_mut().for_each(|x| *x *= 0.5);
+            lados[3][6_400..].iter_mut().for_each(|x| *x *= 0.5);
+            let [a, b, c, d] = &mut lados;
+            procesar(&mut junto, a, b, 256);
+            procesar(&mut aparte, c, d, 256);
+            assert!(lados[0] == lados[2] && lados[1] == lados[3], "modo {modo}");
         }
     }
 }

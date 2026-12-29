@@ -5,6 +5,7 @@ use nih_plug_egui::egui::Key;
 
 use super::figuras::{dibujar, lira, pua, Gesto};
 use super::lienzo::*;
+use super::publico::{asientos, Publico};
 use super::*;
 
 const NOMBRES: [&str; PEDALES] = [
@@ -19,12 +20,16 @@ const CAIDA_S: f32 = 0.26;
 const BARRIDO_S: f32 = 1.3;
 const FILA: f32 = 36.0;
 const SILENCIO_S: f32 = 4.0;
-const VIDA_OLA_S: f32 = 1.75;
+const COLA_S: f32 = 0.875;
+const TOQUE_S: f32 = 0.02;
+const SUELTA_S: f32 = 0.05;
+const FILAS: usize = 7;
+const ENTRE_FILAS_S: f32 = 0.012;
 const GIRO_DESDE: f32 = PI * 0.75;
 const GIRO: f32 = PI * 1.5;
 const NOTA_VIVA: f32 = 0.12;
 const PASO_S: f32 = 0.045;
-const ENTRE_OLAS_S: f32 = 0.2;
+const ALTO_OPCION: f32 = 36.0;
 const PISO_SUBE_DB_S: f32 = 8.0;
 const PISO_MAXIMO_DB: f32 = -14.0;
 
@@ -37,20 +42,11 @@ pub enum Panel {
     Nuevo,
 }
 
-struct Ola {
-    inicio: f32,
-    fuerza: f32,
-}
-
-impl Ola {
-    fn envolvente(&self, edad: f32) -> f32 {
-        self.fuerza * curva(edad / CONTROL_S) * (1.0 - curva(edad / VIDA_OLA_S))
-    }
-}
-
 pub struct Escena {
     pub suaves: Suaves,
     pub t: f32,
+    pub(super) selector: Option<(usize, String)>,
+    ancla: Punto,
     ultimo: Option<Instant>,
     ritmo: f32,
     desfase: f32,
@@ -60,11 +56,10 @@ pub struct Escena {
     pub elegido: usize,
     panel_inicial: Option<usize>,
     pintado: [bool; PEDALES],
-    olas: VecDeque<Ola>,
-    ataques: Option<u32>,
+    pub(super) publico: Publico,
     historia: VecDeque<(f32, f32)>,
     nivel: f32,
-    pico: f32,
+    toque: f32,
     callado: f32,
     piso_db: f32,
     gestos: [Gesto; PEDALES],
@@ -82,6 +77,8 @@ impl Default for Escena {
         Self {
             suaves: Suaves::default(),
             t: 0.0,
+            selector: None,
+            ancla: (0.0, 0.0),
             ultimo: None,
             ritmo: 0.0167,
             desfase: 0.0,
@@ -91,11 +88,10 @@ impl Default for Escena {
             elegido: 2,
             panel_inicial: None,
             pintado: [false; PEDALES],
-            olas: VecDeque::new(),
-            ataques: None,
+            publico: Publico::default(),
             historia: VecDeque::new(),
             nivel: 0.0,
-            pico: 0.0,
+            toque: 0.0,
             callado: 0.0,
             piso_db: -66.0,
             gestos: [Gesto::default(); PEDALES],
@@ -217,11 +213,6 @@ impl Escena {
         self.nivel
     }
 
-    #[cfg(test)]
-    pub fn cuantas_olas(&self) -> usize {
-        self.olas.len()
-    }
-
     fn aprender_piso(&mut self, db: f32, parejo: bool) {
         if db < self.piso_db {
             self.piso_db += (db - self.piso_db) * (1.0 - (-self.suaves.dt / 0.25).exp());
@@ -230,30 +221,32 @@ impl Escena {
         }
     }
 
-    pub fn escuchar(&mut self, estado: &Estado) {
-        let db = 20.0 * estado.pulsos.nivel().max(1e-4).log10();
-        self.aprender_piso(db, estado.pulsos.parejo());
+    fn unidad(&self, amplitud: f32) -> f32 {
         let base = self.piso_db + 2.0;
-        let nivel = ((db - base) / (-5.0 - base).max(9.0)).clamp(0.0, 1.0);
-        let tau = if nivel > self.nivel { RESPUESTA_S } else { CAIDA_S };
-        self.nivel += (nivel - self.nivel) * (1.0 - (-self.suaves.dt / tau).exp());
-        self.pico = if self.nivel > self.pico { self.nivel } else { self.pico * (-self.suaves.dt / 0.8).exp() };
-        self.callado = if nivel > NOTA_VIVA { 0.0 } else { self.callado + self.suaves.dt };
-        let ataques = estado.pulsos.ataques();
-        let reciente = self.olas.back().is_some_and(|o| self.t - o.inicio < ENTRE_OLAS_S);
-        if self.ataques.is_some_and(|previos| previos != ataques) && !reciente && nivel > NOTA_VIVA {
-            self.olas.push_back(Ola {
-                inicio: self.t,
-                fuerza: (0.35 + nivel).min(1.0),
-            });
-        }
-        self.ataques = Some(ataques);
-        while self.olas.front().is_some_and(|o| self.t - o.inicio > VIDA_OLA_S) {
-            self.olas.pop_front();
-        }
-        self.historia.push_back((self.t, self.nivel));
+        ((20.0 * amplitud.max(1e-4).log10() - base) / (-5.0 - base).max(9.0)).clamp(0.0, 1.0)
+    }
+
+    fn altura(&self, amplitud: f32) -> f32 {
+        (1.15 * self.unidad(amplitud).powi(4)).min(1.0)
+    }
+
+    pub fn escuchar(&mut self, estado: &Estado) {
+        let amplitud = estado.pulsos.nivel();
+        self.aprender_piso(20.0 * amplitud.max(1e-4).log10(), estado.pulsos.parejo());
+        self.nivel = self.unidad(amplitud);
+        self.callado = if self.nivel > NOTA_VIVA { 0.0 } else { self.callado + self.suaves.dt };
+        self.toque = self.altura(amplitud);
+        self.historia.push_back((self.t, self.toque));
         while self.historia.front().is_some_and(|(t, _)| self.t - t > 5.0) {
             self.historia.pop_front();
+        }
+    }
+
+    pub fn mirar_publico(&mut self, estado: &Estado, params: &MusaParams) {
+        let ganancia = crate::dsp::db_a_ganancia(params.entrada.value());
+        let fs = estado.frecuencia.load(Ordering::Relaxed);
+        if fs > 0.0 {
+            self.publico.escuchar(&estado.escucha, fs, ganancia, self.piso_db + 2.0, self.t, self.suaves.dt);
         }
     }
 
@@ -268,31 +261,17 @@ impl Escena {
         }
     }
 
-    pub(super) fn ola(&self, i: f32) -> f32 {
-        self.olas
-            .iter()
-            .map(|o| {
-                let e = self.t - o.inicio;
-                let z = -1.4 + curva(e / BARRIDO_S) * 14.0 - i;
-                let forma = if z > 0.0 { (-z * z / 1.6).exp() } else { (-z * z / 0.6).exp() };
-                o.envolvente(e) * forma
-            })
-            .fold(0.0, |a, b| a + (1.0 - a) * b)
-    }
-
     pub(super) fn gesto(&mut self, k: usize, viva: bool, estado: &Estado) -> Gesto {
         if !viva {
             return self.gestos[k];
         }
         let crudo = estado.pulsos.pedal(k);
-        let llega = k as f32 * PASO_S;
-        let toque = self.nivel_hace(llega);
-        let presencia = curva((toque - 0.035) * 3.0);
-        let intensidad = presencia * (0.25 + 0.75 * toque);
+        let presencia = curva((self.nivel - 0.035) * 3.0);
+        let toque = self.toque;
         let dt = self.suaves.dt;
         let mut suave = |i: usize, meta: f32| {
             let previo = self.suaves.valor("gesto", k * 4 + i);
-            self.suaves.desde("gesto", k * 4 + i, 0.0, meta, if meta > previo { RESPUESTA_S } else { CAIDA_S })
+            self.suaves.desde("gesto", k * 4 + i, 0.0, meta, if meta > previo { TOQUE_S } else { SUELTA_S })
         };
         let mut g = Gesto {
             viva,
@@ -301,16 +280,18 @@ impl Escena {
         let mut avance = dt * presencia;
         match ORDEN_CADENA[k] {
             PedalId::Puerta => g.pulso[0] = suave(0, crudo[0] * presencia),
-            PedalId::Overdrive => g.pulso[0] = suave(0, crudo[0] * intensidad),
-            PedalId::Compresor => g.pulso[0] = suave(0, (crudo[0] / 18.0).min(1.0) * intensidad),
+            PedalId::Overdrive => g.pulso[0] = suave(0, crudo[0] * toque),
+            PedalId::Compresor => g.pulso[0] = suave(0, (crudo[0] / 18.0).min(1.0) * toque),
             PedalId::Eq => {
-                g.pulso = std::array::from_fn(|i| suave(i, decibeles_a_unidad(crudo[i], -34.0) * intensidad));
+                g.pulso = std::array::from_fn(|i| suave(i, decibeles_a_unidad(crudo[i], -34.0) * toque));
             }
             PedalId::Reverb => {
                 let cola = decibeles_a_unidad(crudo[0], -54.0);
                 let previo = self.suaves.valor("cola", 0);
-                let sigue = self.suaves.hacia("cola", 0, toque, if toque > previo { CONTROL_S } else { VIDA_OLA_S * 0.5 });
-                g.pulso[0] = self.suaves.hacia("reverb", k, sigue.min(cola), CONTROL_S);
+                let sigue = self.suaves.hacia("cola", 0, toque, if toque > previo { TOQUE_S } else { COLA_S });
+                let meta = sigue.min(cola);
+                let previo = self.suaves.valor("reverb", k);
+                g.pulso[0] = self.suaves.desde("reverb", k, 0.0, meta, if meta > previo { TOQUE_S } else { RESPUESTA_S });
                 avance = dt * 0.55 * curva(g.pulso[0] * 4.0);
             }
             PedalId::Octavador => {
@@ -324,11 +305,11 @@ impl Escena {
                     let muestra = if i == 0 {
                         toque
                     } else {
-                        let origen = self.nivel_hace(llega + tiempo * i as f32);
+                        let origen = self.nivel_hace(tiempo * i as f32);
                         let retorno = decibeles_a_unidad(crudo[0], self.piso_db);
                         origen.min(retorno) * repite.clamp(0.0, 1.0).powi(i as i32 - 1)
                     };
-                    *eco = self.suaves.hacia("eco", i, muestra, RESPUESTA_S);
+                    *eco = self.suaves.hacia("eco", i, muestra, TOQUE_S);
                 }
             }
             PedalId::Tremolo => g.pulso[0] = suave(0, presencia * (crudo[0] - 0.6)),
@@ -342,7 +323,7 @@ impl Escena {
                 }
                 let error = (real - self.fases[k] + 0.5).rem_euclid(1.0) - 0.5;
                 avance = self.ritmos[k] * dt + error * mezcla;
-                g.pulso[1] = self.suaves.hacia("presencia", k, presencia, TRASLADO_S);
+                g.pulso[1] = suave(1, toque);
             }
         }
         let periodo = match ORDEN_CADENA[k] {
@@ -409,6 +390,7 @@ pub fn vista(
     let mut escena = std::mem::take(&mut gui.escena);
     escena.reloj();
     escena.escuchar(estado);
+    escena.mirar_publico(estado, params);
     pintar(ui, &mut escena, presets, vigente, gui, params, estado, setter);
     gui.escena = escena;
 }
@@ -428,6 +410,19 @@ pub fn pintar(
     let z = escala(marco.width(), marco.height());
     let plano = Plano::nuevo(marco.width() / z, marco.height() / z);
     let activo = vigente.and_then(|i| presets.get(i));
+    if let Some((indice, id)) = &escena.selector {
+        if Some(*indice) != vigente || activo.is_none_or(|p| p.id != *id) {
+            escena.selector = None;
+        } else {
+            ui.input_mut(|i| {
+                i.raw_scroll_delta = Vec2::ZERO;
+                i.smooth_scroll_delta = Vec2::ZERO;
+                if i.consume_key(egui::Modifiers::NONE, Key::Escape) {
+                    escena.selector = None;
+                }
+            });
+        }
+    }
     escena.notar_cambios(activo);
     let prendidos = crate::presets::encendidos(activo, params.modos());
     let mut l = Lienzo::nuevo(ui, z);
@@ -475,6 +470,17 @@ pub fn pintar(
         l.caja(izq, 53.0, ancho, 26.0, TINTA);
         l.texto(texto, izq + ancho / 2.0, 66.0, 13.0, Letra::Texto, CREMA, Align2::CENTER_CENTER);
         l.alfa = 1.0;
+    }
+    let abierto = escena.selector.is_some();
+    let avance = escena.suaves.desde("selector", 0, 0.0, abierto as u8 as f32, 0.034);
+    if let (Some((indice, _)), Some(preset)) = (&escena.selector, activo) {
+        let indice = *indice;
+        let (cierra, elegido) = gabinetes::mostrar(&l, escena.ancla, preset.gabinete, avance);
+        if cierra {
+            escena.selector = None;
+        } else if let Some(g) = elegido {
+            elegir_gabinete(params, estado, gui, indice, g);
+        }
     }
 }
 
@@ -618,32 +624,20 @@ fn teatro(l: &mut Lienzo, p: &Plano, e: &mut Escena) -> f32 {
     let (alto, y) = (p.banda_h * 1.05, p.banda_y + 5.0);
     let ancho = 1.8;
     let cx = p.x1 - alto * ancho - 14.0;
-    for i in 1..9 {
-        let (s, c) = (i as f32 / 9.0 * PI).sin_cos();
-        l.linea(&[(cx + c * alto * 0.4 * ancho, y + s * alto * 0.4 * 0.86), (cx + c * alto * ancho, y + s * alto * 0.86)], 1.0, Color32::from_rgb(0x95, 0x50, 0x55));
-    }
     let gradas = 8;
     for i in 0..gradas {
-        let u = i as f32 / gradas as f32;
         let r = alto * (0.4 + 0.6 * i as f32 / (gradas - 1) as f32);
-        let lleno = curva(e.nivel * gradas as f32 * 1.1 - i as f32);
-        let eco: f32 = e
-            .olas
-            .iter()
-            .map(|o| {
-                let edad = e.t - o.inicio;
-                let s = edad / (BARRIDO_S * 0.5);
-                o.envolvente(edad) * (-((s * 1.4 - 0.1 - u) * 4.5).powi(2)).exp()
-            })
-            .fold(0.0, |a, b| a + (1.0 - a) * b);
-        let marca = (-((u - e.pico) * 10.0).powi(2)).exp() * 0.6 * (e.pico * 4.0).min(1.0);
-        let luz = e.suaves.desde("grada", i, 0.0, (lleno * 0.8).max(eco * 0.75), RESPUESTA_S);
-        let color = mezclar(
-            mezclar(Color32::from_rgb(0xa5, 0x5f, 0x5e), Color32::from_rgb(0xf3, 0xbd, 0x86), luz),
-            CREMA,
-            marca * (1.0 - luz),
-        );
-        l.arco((cx, y), (r * ancho, r * 0.86), 0.02, 3.121, 1.3 + 2.6 * luz + marca, color);
+        l.arco((cx, y), (r * ancho, r * 0.86), 0.02, 3.121, 1.0, Color32::from_rgb(0x86, 0x41, 0x46));
+    }
+    for fila in 0..FILAS {
+        let r = alto * (0.4 + 0.6 * (fila as f32 + 0.5) / FILAS as f32);
+        let bandas = e.publico.hace(e.t, fila as f32 * ENTRE_FILAS_S);
+        for (angulo, banda) in asientos(fila) {
+            let (s, c) = angulo.sin_cos();
+            let brinco = bandas[banda];
+            let color = mezclar(Color32::from_rgb(0x95, 0x50, 0x55), Color32::from_rgb(0xf3, 0xbd, 0x86), (brinco * 1.4).min(1.0));
+            l.disco(cx + c * r * ancho, y + s * r * 0.86 - alto * 0.034 * brinco, alto * (0.0125 + 0.008 * brinco), color);
+        }
     }
     let escenario: Vec<Punto> = (0..=24)
         .map(|i| {
@@ -745,23 +739,17 @@ fn banda(
     };
     l.fluido = false;
     let by = y + h * 0.76;
-    let texto = match preset.gabinete {
-        Gabinete::Guitarra => "Guitarra",
-        Gabinete::Bajo => "Bajo",
-        Gabinete::Apagado => "Off",
-    };
+    let texto = preset.gabinete.nombre();
     let w = l.ancho(texto, 14.0, Letra::Texto) + 50.0;
-    let r = l.zona("gabinete", nx, by - 14.0, w, 28.0, Sense::click());
+    let alto = (32.0 / l.z).max(32.0);
+    e.ancla = (nx, by + alto / 2.0);
+    let r = l.zona("gabinete", nx, by - alto / 2.0, w, alto, Sense::click());
     let sobre = e.suaves.hacia("gabinete", 0, if r.hovered() { 1.0 } else { 0.0 }, RESPUESTA_S);
-    l.caja(nx, by - 13.0, w, 26.0, mezclar(Color32::from_rgb(0x64, 0x20, 0x2a), Color32::from_rgb(0x96, 0x42, 0x4c), sobre));
-    l.contorno(&[(nx + 13.0, by - 8.0), (nx + 29.0, by - 8.0), (nx + 29.0, by + 8.0), (nx + 13.0, by + 8.0)], 1.5, CREMA);
-    l.aro(nx + 21.0, by, 4.6, 1.5, CREMA);
-    if preset.gabinete == Gabinete::Apagado {
-        l.linea(&[(nx + 11.0, by + 10.0), (nx + 31.0, by - 10.0)], 1.8, CREMA);
-    }
+    l.caja(nx, by - 13.0, w, 26.0, mezclar(TINTA, SEPIA, sobre));
+    gabinetes::dibujo(l, nx + 20.0, by, 0.66, preset.gabinete, CREMA);
     l.texto(texto, nx + 38.0, by, 14.0, Letra::Texto, CREMA, Align2::LEFT_CENTER);
     if r.clicked() {
-        cambiar_gabinete(params, estado, gui, indice);
+        e.selector = Some((indice, preset.id.clone()));
     }
     let pendiente = gui.sin_guardar.contains_key(&preset.id);
     let v = e.suaves.hacia("guardar", 0, if pendiente { 1.0 } else { 0.0 }, CONTROL_S);
@@ -925,7 +913,6 @@ fn anfora(
             e.pintado[i] = prendidos[i];
         }
         let on = e.suaves.hacia("franja", i, if e.pintado[i] { 1.0 } else { 0.0 }, CONTROL_S);
-        let luz = if prendidos[i] { e.ola(i as f32) * on } else { 0.0 };
         brillos[i] = on;
         let a = radio(cy);
         let r = l.zona(("pedal", i), cx - a, y, 2.0 * a, bh, Sense::click());
@@ -951,7 +938,7 @@ fn anfora(
         let capa = |l: &Lienzo, g: &Gesto, figura: Color32, nombre: Color32| {
             if let Some(x) = lugar {
                 for s in [-1.0, 1.0] {
-                    dibujar(l, id, cx + s * x, cy, rf * (1.0 + 0.1 * luz), figura, g);
+                    dibujar(l, id, cx + s * x, cy, rf, figura, g);
                 }
             }
             l.texto(NOMBRES[i], cx, cy, tam, Letra::Firme, nombre, Align2::CENTER_CENTER);
@@ -961,14 +948,14 @@ fn anfora(
         }
         if on > 0.015 {
             let frente = medio * 1.14 * on;
-            let barniz = mezclar(TINTA, Color32::from_rgb(0x54, 0x28, 0x1f), luz * 0.6 + sobre * 0.3);
+            let barniz = mezclar(TINTA, Color32::from_rgb(0x54, 0x28, 0x1f), sobre * 0.3);
             let redondeo = |yy: f32| {
                 let u = ((yy - cy) / (bh / 2.0)).abs();
                 frente * (1.0 - 0.07 * u.powi(4))
             };
             l.franja(cx, filas(y, y + bh, 10).map(|yy| (yy, radio(yy).min(redondeo(yy)))), barniz);
             l.recortar(cx - frente * 0.985, y, frente * 1.97, bh);
-            capa(l, &gesto, mezclar(BARRO, Color32::from_rgb(0xf6, 0xd6, 0xa6), luz), CREMA);
+            capa(l, &gesto, BARRO, CREMA);
             l.soltar();
         }
     }
@@ -980,13 +967,6 @@ fn anfora(
         if entre {
             l.alfa = brillos[i - 1].max(brillos[i]);
             l.franja(cx, filas(y - 0.6, y + 0.6, 1).map(|y| (y, radio(y))), BARRO);
-            l.alfa = 1.0;
-        }
-        let luz = if entre { e.ola(i as f32 - 0.5) * brillos[i - 1].max(brillos[i]) } else { 0.0 };
-        if luz > 0.01 {
-            let g = 1.4 + luz * 1.3;
-            l.alfa = (luz * 1.3).min(1.0);
-            l.franja(cx, filas(y - g, y + g, 1).map(|y| (y, radio(y))), Color32::from_rgb(0xb5, 0x41, 0x3b));
             l.alfa = 1.0;
         }
     }
@@ -1054,13 +1034,26 @@ fn panel_pedal(
     let vacio = BTreeMap::new();
     let valores = preset.pedales.get(&id).map_or(&vacio, |c| &c.valores);
     let tipo = musa_catalogo::tipo_actual(id, valores);
-    let mut visibles: Vec<_> = musa_catalogo::spec(id).params.iter().enumerate().filter(|(_, s)| musa_catalogo::aplica(s, tipo)).collect();
-    visibles.sort_by_key(|(_, s)| !matches!(s.clave, "tipo" | "modo"));
+    let elegible = |clave: &str| !matches!(ajustes::opciones(id, clave), [] | ["No", "Sí"]);
+    let (listas, visibles): (Vec<_>, Vec<_>) = musa_catalogo::spec(id)
+        .params
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| musa_catalogo::aplica(s, tipo))
+        .partition(|(_, s)| elegible(s.clave));
     let n = visibles.len();
     let columnas = if n > 4 { 3 } else { 2 };
     let filas = n.div_ceil(columnas);
     let celda = w / columnas as f32;
-    let arriba = y + 62.0;
+    let mut arriba = y + 62.0;
+    for (indice_parametro, spec) in listas {
+        let opciones = ajustes::opciones(id, spec.clave);
+        let actual = valores.get(spec.clave).copied().unwrap_or(spec.defecto);
+        if let Some(valor) = botonera(l, e, (indice_parametro * PEDALES + k) * 8, (x, arriba - 8.0, w), opciones, actual) {
+            editar_valor(params, estado, gui, indice, id, spec.clave, valor);
+        }
+        arriba += filas_de(opciones.len()) as f32 * ALTO_OPCION + 6.0;
+    }
     let alto = ((p.h - arriba - 8.0) / filas.max(2) as f32).min(150.0);
     let radio = (celda * 0.29).min((alto - 50.0) * 0.5).min(42.0);
     let encendida = e.suaves.hacia("perillas", k, if on { 1.0 } else { 0.0 }, CONTROL_S);
@@ -1070,18 +1063,14 @@ fn panel_pedal(
         let cx = x + ((i % columnas) as f32 + 0.5 + centrado) * celda;
         let cy = arriba + radio + 4.0 + (i / columnas) as f32 * alto;
         let actual = valores.get(spec.clave).copied().unwrap_or(spec.defecto);
-        let opciones = ajustes::opciones(id, spec.clave);
         let i = indice_parametro * PEDALES + k;
         let mut nuevo = None;
         let etiqueta_y;
-        if opciones == ["No", "Sí"] {
+        if !ajustes::opciones(id, spec.clave).is_empty() {
             if interruptor(l, e, "opcion", i, cx - 26.0, cy, actual >= 0.5) {
                 nuevo = Some(if actual >= 0.5 { 0.0 } else { 1.0 });
             }
             etiqueta_y = cy + 30.0;
-        } else if !opciones.is_empty() {
-            nuevo = pastilla(l, e, i, (cx, cy), celda - 10.0, opciones, actual);
-            etiqueta_y = cy + 35.0;
         } else {
             nuevo = perilla(l, e, i, (cx, cy), radio, spec, actual, encendida);
             let texto = corto(&ajustes::formato(spec, actual));
@@ -1096,6 +1085,34 @@ fn panel_pedal(
             editar_valor(params, estado, gui, indice, id, spec.clave, valor);
         }
     }
+}
+
+fn columnas_de(cuantas: usize) -> usize {
+    if cuantas == 4 { 2 } else { cuantas.min(3) }
+}
+
+fn filas_de(cuantas: usize) -> usize {
+    cuantas.div_ceil(columnas_de(cuantas))
+}
+
+fn botonera(l: &mut Lienzo, e: &mut Escena, base: usize, (x, y, w): (f32, f32, f32), opciones: &[&str], actual: f32) -> Option<f32> {
+    let elegida = actual.round().max(0.0) as usize;
+    let mut nuevo = None;
+    for (i, opcion) in opciones.iter().enumerate() {
+        let columnas = columnas_de(opciones.len());
+        let ancho = w / columnas as f32;
+        let (bx, by) = (x + (i % columnas) as f32 * ancho, y + (i / columnas) as f32 * ALTO_OPCION);
+        let r = l.zona(("opcion_tipo", base + i), bx, by, ancho, ALTO_OPCION, Sense::click());
+        let puesta = e.suaves.hacia("opcion_tipo", base + i, if i == elegida { 1.0 } else { 0.0 }, RESPUESTA_S);
+        let sobre = e.suaves.hacia("opcion_sobre", base + i, if r.hovered() { 1.0 } else { 0.0 }, RESPUESTA_S);
+        l.redonda(bx + 2.0, by + 3.0, ancho - 4.0, ALTO_OPCION - 6.0, mezclar(mezclar(ARENA, ARENA_VIVA, sobre), GRANATE, puesta), None);
+        let (texto, tam) = l.ajustado(opcion, ancho - 16.0, 15.0, 10.5, Letra::Firme);
+        l.texto(&texto, bx + ancho / 2.0, by + ALTO_OPCION / 2.0, tam, Letra::Firme, mezclar(TINTA, CREMA, puesta), Align2::CENTER_CENTER);
+        if r.clicked() && i != elegida {
+            nuevo = Some(i as f32);
+        }
+    }
+    nuevo
 }
 
 #[allow(clippy::too_many_arguments)]

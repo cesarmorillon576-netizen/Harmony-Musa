@@ -2,14 +2,14 @@ use std::path::PathBuf;
 
 use std::collections::BTreeMap;
 
-use musa_catalogo::{Gabinete, PedalId, Preset, ORDEN_CADENA, PEDALES};
+use musa_catalogo::{PedalId, Preset, ORDEN_CADENA, PEDALES};
 
 use crate::dsp::biquad::{Biquad, Forma};
 use crate::dsp::Cadena;
 use crate::params::Modo;
 
 pub const MAXIMO_PRESETS: usize = 128;
-pub const VERSION_CALIBRACION: u32 = 5;
+pub const VERSION_CALIBRACION: u32 = 6;
 
 static VACIO: BTreeMap<String, f32> = BTreeMap::new();
 
@@ -100,9 +100,8 @@ pub fn calibrar(preset: &Preset) -> f32 {
     let mut modos = [Modo::SegunPreset; PEDALES];
     modos[posicion(PedalId::Puerta)] = Modo::Apagado;
     aplicador.actualizar(&mut cadena, std::slice::from_ref(preset), &[-HOLGURA_CALIBRACION_DB], 0, modos);
-    cadena.fijar_gabinete(preset.gabinete != Gabinete::Apagado);
-    cadena.fijar_tipo_gabinete(preset.gabinete == Gabinete::Bajo);
-    let entrada = senal_de_calibracion(if preset.gabinete == Gabinete::Bajo { 0.5 } else { 1.0 });
+    cadena.fijar_modelo(preset.gabinete);
+    let entrada = senal_de_calibracion(if preset.gabinete.es_bajo() { 0.5 } else { 1.0 });
     let (mut izq, mut der) = (entrada.clone(), entrada);
     for (a, b) in izq.chunks_mut(512).zip(der.chunks_mut(512)) {
         cadena.procesar(a, b);
