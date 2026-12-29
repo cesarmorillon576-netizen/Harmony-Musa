@@ -1,71 +1,75 @@
 # Harmony Musa
 
-Una pedalera para guitarra y bajo, hecha en Rust. Corre sola en Linux o como plugin CLAP y VST3 en tu DAW.
+[Español](README.es.md)
+
+A multi-effects pedalboard for guitar and bass, written in Rust. It runs on its own on Linux, or as a CLAP and VST3 plugin in your DAW.
 
 ![Musa](docs/musa.png)
 
-Conectas la guitarra a la interfaz, abres Musa y tocas. Puedes armar tus sonidos a mano o pedírselos al **Oráculo**: escribes «surf con mucho eco» y te deja el preset listo para que lo ajustes.
+Plug your guitar into your interface, open Musa and play. You can build your sounds by hand or ask the **Oráculo** (oracle) for one: type "surf con mucho eco" (surf with lots of echo) and it leaves you a preset ready to tweak.
 
-## Qué trae
+The interface is in Spanish for now.
 
-Once pedales, siempre en este orden, con el gabinete después del EQ:
+## What's inside
 
-Puerta → Octavador → Overdrive → Compresor → EQ → Chorus → Flanger → Phaser → Trémolo → Delay → Reverb
+Eleven pedals, always in this order, with the cabinet after the EQ:
 
-- **Overdrive:** Boost, Overdrive, Crunch, Distorsión, Fuzz y Metal.
-- **Delay:** Digital, Cinta, Reversa y Modulado.
-- **Reverb:** Sala, Placa, Resorte, Shimmer y Modulada.
-- **Octavador:** dos voces con el intervalo que quieras. Mono suena a sintetizador y Poli aguanta acordes.
-- **Gabinetes:** cinco de guitarra y tres de bajo, para tocar directo sin amplificador.
-- **Afinador:** cromático, y puede silenciar la salida mientras afinas.
+Gate → Octaver → Overdrive → Compressor → EQ → Chorus → Flanger → Phaser → Tremolo → Delay → Reverb
 
-Trae cuatro presets para empezar: uno de blues, uno de funk, uno ambiental y uno de metal. Musa empareja el volumen de los presets para que no pegue un brinco al cambiar de uno a otro.
+- **Overdrive:** Boost, Overdrive, Crunch, Distortion, Fuzz and Metal.
+- **Delay:** Digital, Tape, Reverse and Modulated.
+- **Reverb:** Room, Plate, Spring, Shimmer and Modulated.
+- **Octaver:** two voices at any interval you like. Mono sounds like a synth and Poly handles chords.
+- **Cabinets:** five for guitar and three for bass, so you can play without an amp.
+- **Tuner:** chromatic, and it can mute the output while you tune.
 
-## Instalar
+It comes with four presets to get you started: blues, funk, ambient and metal. Musa evens out the volume between presets so it doesn't jump when you switch.
 
-Descarga tu versión desde [Releases](https://github.com/cmorillon/Harmony-Musa/releases) y descomprímela.
+## Install
 
-**Linux.** Trae el plugin y Musa sin DAW. Abre una terminal en la carpeta y corre `./instalar.sh`. Para usarla sin DAW hacen falta `pw-jack`, `pw-link` y `pactl`. Es donde la uso: Linux Mint 22.3 con PipeWire.
+Download your version from [Releases](https://github.com/cmorillon/Harmony-Musa/releases) and unzip it.
 
-**Windows.** Solo el plugin. No está firmado, así que antes de descomprimir haz clic derecho en el zip, entra a Propiedades, marca **Desbloquear** y acepta. Después copia `Harmony Musa.clap` a `C:\Program Files\Common Files\CLAP` y `Harmony Musa.vst3` a `C:\Program Files\Common Files\VST3`.
+**Linux.** Includes the plugin and the standalone version. Open a terminal in the folder and run `./instalar.sh`. The standalone version needs `pw-jack`, `pw-link` and `pactl`. This is where I use it: Linux Mint 22.3 with PipeWire.
 
-**Mac.** Solo el plugin. Copia `Harmony Musa.clap` a `~/Library/Audio/Plug-Ins/CLAP` y `Harmony Musa.vst3` a `~/Library/Audio/Plug-Ins/VST3`. Como no está firmado por Apple, corre esto una vez:
+**Windows.** Plugin only. It isn't signed, so before unzipping, right-click the zip, open Properties, check **Unblock** and accept. Then copy `Harmony Musa.clap` to `C:\Program Files\Common Files\CLAP` and `Harmony Musa.vst3` to `C:\Program Files\Common Files\VST3`.
+
+**Mac.** Plugin only. Copy `Harmony Musa.clap` to `~/Library/Audio/Plug-Ins/CLAP` and `Harmony Musa.vst3` to `~/Library/Audio/Plug-Ins/VST3`. It isn't signed by Apple, so run this once:
 
 ```sh
 xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/{CLAP,VST3}/Harmony\ Musa.*
 ```
 
-La versión de Windows la probé con Reaper. La de Mac todavía no la pruebo en una computadora real. Si algo falla, abre un [issue](https://github.com/cmorillon/Harmony-Musa/issues).
+I tested the Windows version with Reaper. I haven't tried the Mac one on a real computer yet. If something breaks, open an [issue](https://github.com/cmorillon/Harmony-Musa/issues), in English or Spanish.
 
-### Reaper en Linux
+### Reaper on Linux
 
-Si usas Reaper con PipeWire, ábrelo con `pw-jack reaper` y vuelve a escanear los plugins. Pon la entrada de la pista en estéreo: Musa usa sola el lado por donde llega la guitarra.
+If you use Reaper with PipeWire, open it with `pw-jack reaper` and rescan your plugins. Set the track input to stereo: Musa picks the side your guitar comes in on.
 
-## Cómo se usa
+## How to use it
 
-- Un clic en una franja del ánfora abre ese pedal. Otro clic lo prende o lo apaga.
-- Las perillas se arrastran o se giran con la rueda. Con Mayús van más fino y con doble clic vuelven a su valor.
-- El botón bajo el nombre del preset abre los gabinetes.
-- El **+** crea un preset, a mano o con el Oráculo.
-- En el engrane eliges la interfaz de audio y la IA.
+- Click a band on the amphora to open that pedal. Click again to turn it on or off.
+- Drag the knobs or use the mouse wheel. Hold Shift for finer steps, double-click to reset.
+- The button under the preset name opens the cabinets.
+- The **+** creates a preset, by hand or with the Oráculo.
+- The gear is where you choose the AI and, in the standalone version, your audio interface.
 
-Si suena débil, sube la **Entrada**. Lo ideal es que los golpes fuertes lleguen a unos −12 dBFS. La **Salida** solo cambia el volumen final.
+If it sounds weak, turn up **Entrada** (input). Your hardest hits should land around −12 dBFS. **Salida** (output) only changes the final volume.
 
-Los presets se guardan cada uno en su carpeta, en `~/.local/share/musa/presets/`. En Windows es `%APPDATA%\musa\presets` y en Mac `~/Library/Application Support/musa/presets`.
+Each preset is saved in its own folder, in `~/.local/share/musa/presets/`. On Windows it's `%APPDATA%\musa\presets` and on Mac `~/Library/Application Support/musa/presets`.
 
-## El Oráculo
+## The Oráculo
 
-Usa la IA que ya tengas en tu computadora: Ollama, LM Studio o llama.cpp. Si no tienes ninguna, puedes poner una API key de OpenRouter, OpenAI, Gemini, Groq u otro servicio compatible.
+It uses the AI you already have on your computer: Ollama, LM Studio or llama.cpp. If you don't have one, you can use an API key from OpenRouter, OpenAI, Gemini, Groq or any compatible service.
 
-La IA no toca el audio, solo elige el estilo y qué tan cargado va. Los valores de los pedales salen de recetas que ya vienen en Musa, así que basta un modelo chico. Con LFM3 1.7B en una laptop con Ryzen 3 y sin GPU tarda unos 30 segundos.
+The AI never touches the audio. It only picks the style and how far to push it. The pedal settings come from recipes built into Musa, so a small model is enough. With LFM3 1.7B on a Ryzen 3 laptop with no GPU, it takes about 30 seconds.
 
-Con API key, a ese servicio solo le llegan el texto que escribes, las instrucciones de Musa y tu clave. Tu audio nunca sale de tu computadora. La clave se queda en un archivo tuyo, `oraculo.json`.
+With an API key, the service only gets the text you type, Musa's instructions and your key. Your audio never leaves your computer. The key stays in a file of yours, `oraculo.json`.
 
-Sin IA, todo lo demás funciona igual.
+Without AI, everything else works the same.
 
-## Para meterle mano
+## Building it
 
-Necesitas [Rust](https://rustup.rs) y las dependencias de [nih-plug](https://github.com/robbert-vdh/nih-plug). En Linux, `./instalar.sh` compila e instala todo, y con `--tests` corre las pruebas antes.
+You need [Rust](https://rustup.rs) and the [nih-plug](https://github.com/robbert-vdh/nih-plug) dependencies. On Linux, `./instalar.sh` builds and installs everything, and `--tests` runs the tests first.
 
 ```sh
 cargo test --workspace
@@ -73,13 +77,13 @@ cargo xtask bundle musa-plugin --release
 cargo build --release -p musa-plugin --features standalone --bin musa
 ```
 
-- `musa-catalogo/`: los pedales, sus rangos y el formato de los presets
-- `musa-plugin/`: el audio (`src/dsp`), la interfaz (`src/gui`) y la versión sin DAW
-- `ia-flujo/`: la conexión con las IA
-- `docs/`: mediciones
+- `musa-catalogo/`: the pedals, their ranges and the preset format
+- `musa-plugin/`: the audio (`src/dsp`), the interface (`src/gui`) and the standalone version
+- `ia-flujo/`: the connection to the AI services
+- `docs/`: measurements
 
-La distorsión trabaja a 4× con ADAA para no meter notas falsas, los filtros salen del *Audio EQ Cookbook* de Robert Bristow-Johnson y la reverb parte de Freeverb. La interfaz está hecha con [egui](https://github.com/emilk/egui).
+The distortion runs at 4× with ADAA to keep aliasing down, the filters come from Robert Bristow-Johnson's *Audio EQ Cookbook* and the reverb starts from Freeverb. The interface is built with [egui](https://github.com/emilk/egui).
 
-## Licencia
+## License
 
-[GPL v3 o posterior](LICENSE). La letra Marcellus usa la SIL Open Font License, incluida en `musa-plugin/fuentes/OFL.txt`.
+[GPL v3 or later](LICENSE). The Marcellus typeface uses the SIL Open Font License, included in `musa-plugin/fuentes/OFL.txt`.
