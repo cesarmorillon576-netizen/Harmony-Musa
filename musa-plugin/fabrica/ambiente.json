@@ -1,0 +1,114 @@
+{
+  "version": 2,
+  "id": "fabrica-ambiente",
+  "nombre": "Marea",
+  "descripcion": "Ambiente con delay y reverb modulados",
+  "peticion_original": "",
+  "creado": "2026-01-01T00:00:02Z",
+  "pedales": {
+    "puerta": {
+      "activo": true,
+      "valores": {
+        "umbral_db": -72,
+        "release_ms": 400,
+        "antisiseo": 0.4
+      }
+    },
+    "octavador": {
+      "activo": false,
+      "valores": {
+        "tipo": 0,
+        "intervalo_1": -12,
+        "nivel_1": 0.7,
+        "intervalo_2": 12,
+        "nivel_2": 0,
+        "directo": 1
+      }
+    },
+    "overdrive": {
+      "activo": false,
+      "valores": {
+        "ganancia_db": 18,
+        "tono": 0.5,
+        "mezcla": 1,
+        "modo": 1,
+        "graves_db": 0,
+        "medios_db": 0,
+        "nivel_db": 0
+      }
+    },
+    "compresor": {
+      "activo": true,
+      "valores": {
+        "umbral_db": -26,
+        "ratio": 2.5,
+        "ataque_ms": 35,
+        "release_ms": 400,
+        "ganancia_db": 3
+      }
+    },
+    "eq": {
+      "activo": true,
+      "valores": {
+        "graves_db": -2,
+        "medios_db": 0,
+        "agudos_db": -1
+      }
+    },
+    "chorus": {
+      "activo": false,
+      "valores": {
+        "velocidad_hz": 0.8,
+        "profundidad": 0.5,
+        "mezcla": 0.5
+      }
+    },
+    "flanger": {
+      "activo": false,
+      "valores": {
+        "velocidad_hz": 0.3,
+        "profundidad": 0.7,
+        "realimentacion": 0.5,
+        "mezcla": 0.5
+      }
+    },
+    "phaser": {
+      "activo": false,
+      "valores": {
+        "velocidad_hz": 0.5,
+        "profundidad": 0.7,
+        "realimentacion": 0.4,
+        "mezcla": 0.5
+      }
+    },
+    "tremolo": {
+      "activo": false,
+      "valores": {
+        "velocidad_hz": 5,
+        "profundidad": 0.6,
+        "forma": 0
+      }
+    },
+    "delay": {
+      "activo": true,
+      "valores": {
+        "tipo": 3,
+        "tiempo_ms": 520,
+        "realimentacion": 0.5,
+        "mezcla": 0.34,
+        "ping_pong": 1
+      }
+    },
+    "reverb": {
+      "activo": true,
+      "valores": {
+        "tipo": 4,
+        "tamano": 0.88,
+        "amortiguacion": 0.45,
+        "mezcla": 0.42,
+        "brillo": 0.5
+      }
+    }
+  },
+  "gabinete": "guitarra"
+}

@@ -12,6 +12,8 @@ const NIVEL_SALIDA: f32 = 0.35;
 const LIMITE_DURO: f64 = 0.8;
 const SOBREMUESTREO: usize = 4;
 const BANDA_UTIL: f32 = 0.31;
+const BLOQUE_FILTROS: usize = 8;
+const PASO_FILTROS: [f32; 3] = [0.006, 0.125, 0.125];
 const Q_ANTIALIAS: [f32; 3] = [0.52, 0.71, 1.93];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -138,6 +140,7 @@ pub struct Overdrive {
     tono: f32,
     graves_db: f32,
     medios_db: f32,
+    puestos: [f32; 3],
     nivel: Rampa,
     graves: [Biquad; 2],
     medios: [Biquad; 2],
@@ -171,6 +174,7 @@ impl Default for Overdrive {
             tono: 0.5,
             graves_db: 0.0,
             medios_db: 0.0,
+            puestos: [0.5, 0.0, 0.0],
             nivel: Rampa::nueva(30.0),
             graves: [Biquad::default(); 2],
             medios: [Biquad::default(); 2],
@@ -202,16 +206,41 @@ impl Overdrive {
         self.fs * SOBREMUESTREO as f32
     }
 
-    fn configurar(&mut self) {
+    fn pedidos(&self) -> [f32; 3] {
+        [self.tono, self.graves_db, self.medios_db]
+    }
+
+    fn afinar(&mut self, puestos: [f32; 3]) {
+        self.puestos = puestos;
+        let [tono, graves_db, medios_db] = puestos;
         let fs = self.fs_interna();
-        let corte = BOCINA_MINIMA_HZ
-            * (BOCINA_MAXIMA_HZ / BOCINA_MINIMA_HZ).powf(self.tono.clamp(0.0, 1.0));
+        let corte = BOCINA_MINIMA_HZ * (BOCINA_MAXIMA_HZ / BOCINA_MINIMA_HZ).powf(tono);
         let corte = corte.min(self.fs * 0.45);
         for canal in &mut self.bocina {
             for filtro in canal.iter_mut() {
                 filtro.configurar(Forma::PasaBajos(Q_BOCINA), corte, fs, 0.0);
             }
         }
+        for filtro in &mut self.graves {
+            filtro.configurar(Forma::EstanteBajo, 120.0, self.fs, graves_db);
+        }
+        for filtro in &mut self.medios {
+            filtro.configurar(Forma::Campana(0.8), 800.0, self.fs, medios_db);
+        }
+    }
+
+    fn mover_filtros(&mut self) {
+        let pedidos = self.pedidos();
+        if pedidos != self.puestos {
+            self.afinar(std::array::from_fn(|i| {
+                self.puestos[i] + (pedidos[i] - self.puestos[i]).clamp(-PASO_FILTROS[i], PASO_FILTROS[i])
+            }));
+        }
+    }
+
+    fn configurar(&mut self) {
+        self.afinar(self.pedidos());
+        let fs = self.fs_interna();
         for filtro in &mut self.empuje_medios {
             filtro.configurar(Forma::Campana(0.8), 900.0, fs, 9.0);
         }
@@ -223,12 +252,6 @@ impl Overdrive {
             for (filtro, q) in canal.iter_mut().zip(Q_ANTIALIAS) {
                 filtro.configurar(Forma::PasaBajos(q), banda, fs, 0.0);
             }
-        }
-        for filtro in &mut self.graves {
-            filtro.configurar(Forma::EstanteBajo, 120.0, self.fs, self.graves_db);
-        }
-        for filtro in &mut self.medios {
-            filtro.configurar(Forma::Campana(0.8), 800.0, self.fs, self.medios_db);
         }
         self.coef_previo = coef_pasa_altos(self.caracter.corte_previo_hz(), fs);
         self.coef_posterior = coef_pasa_altos(120.0, fs);
@@ -263,9 +286,10 @@ impl Overdrive {
             Caracter::Overdrive => {
                 let primera = e1.procesar(ganancia * filtrado + ASIMETRIA) - desplazamiento;
                 let segunda = e2.procesar(1.5 * primera);
+                let centrado = self.sin_dc[canal].procesar(segunda, self.coef_sin_dc);
                 self.bocina[canal]
                     .iter_mut()
-                    .fold(segunda * NIVEL_SALIDA, |s, f| f.procesar(s))
+                    .fold(centrado * NIVEL_SALIDA, |s, f| f.procesar(s))
             }
             Caracter::Crunch => {
                 let sesgo = 0.6f32;
@@ -290,7 +314,8 @@ impl Overdrive {
                 let primera = e1.procesar(ganancia * filtrado + sesgo) - sesgo.tanh();
                 let segunda = e2.procesar(6.0 * primera);
                 let tercera = e3.procesar(6.0 * segunda);
-                let hueco = self.recorte_medios[canal].procesar(tercera);
+                let centrado = self.sin_dc[canal].procesar(tercera, self.coef_sin_dc);
+                let hueco = self.recorte_medios[canal].procesar(centrado);
                 self.bocina[canal]
                     .iter_mut()
                     .fold(hueco * NIVEL_SALIDA * 0.8, |s, f| f.procesar(s))
@@ -385,12 +410,11 @@ impl Pedal for Overdrive {
         self.ganancia.objetivo(self.ganancia_total());
         self.mezcla
             .objetivo(valor(valores, "mezcla", 1.0).clamp(0.0, 1.0));
-        self.tono = valor(valores, "tono", 0.5);
+        self.tono = valor(valores, "tono", 0.5).clamp(0.0, 1.0);
         self.graves_db = valor(valores, "graves_db", 0.0).clamp(-12.0, 12.0);
         self.medios_db = valor(valores, "medios_db", 0.0).clamp(-12.0, 12.0);
         self.nivel
             .objetivo(db_a_ganancia(valor(valores, "nivel_db", 0.0).clamp(-12.0, 12.0)));
-        self.configurar();
     }
 
     fn procesar(&mut self, izq: &mut [f32], der: &mut [f32]) {
@@ -400,10 +424,15 @@ impl Pedal for Overdrive {
             self.igualar_canales();
         }
         self.gemelos &= iguales;
-        for (l, r) in izq.iter_mut().zip(der.iter_mut()) {
+        for (n, (l, r)) in izq.iter_mut().zip(der.iter_mut()).enumerate() {
+            if n % BLOQUE_FILTROS == 0 {
+                self.mover_filtros();
+            }
             let presencia = self.presencia.siguiente();
             if presencia == 0.0 && self.pedido != self.caracter {
+                let gemelos = self.gemelos;
                 self.adoptar_pedido();
+                self.gemelos = gemelos;
                 self.presencia.objetivo(1.0);
             }
             let ganancia = self.ganancia.siguiente();
@@ -821,6 +850,39 @@ mod tests {
     }
 
     #[test]
+    fn mover_las_perillas_no_truena() {
+        for (clave, desde, hasta) in [("tono", 1.0, 0.0), ("tono", 0.0, 1.0), ("medios_db", 12.0, -12.0), ("graves_db", -12.0, 12.0)] {
+            let mut pedal = Overdrive::default();
+            listo(&mut pedal, FS, &[(clave, desde)]);
+            let mut izq = seno(146.8, 0.1, 24_576, FS);
+            let mut der = izq.clone();
+            for (n, (l, r)) in izq.chunks_mut(256).zip(der.chunks_mut(256)).enumerate() {
+                if n == 48 {
+                    pedal.aplicar(&valores(&[(clave, hasta)]));
+                }
+                pedal.procesar(l, r);
+            }
+            let quiebre = |v: &[f32]| v.windows(4).fold(0.0f32, |m, w| m.max((w[3] - 3.0 * w[2] + 3.0 * w[1] - w[0]).abs()));
+            let quieto = quiebre(&izq[8_192..12_288]).max(quiebre(&izq[20_480..]));
+            let salto = quiebre(&izq[12_288..16_384]);
+            assert!(salto < 2.0 * quieto + 0.002, "{clave} {desde} a {hasta}: {salto} contra {quieto}");
+        }
+    }
+
+    #[test]
+    fn sin_gabinete_no_empuja_la_bocina() {
+        for modo in 0..6 {
+            let mut pedal = Overdrive::default();
+            listo(&mut pedal, FS, &[("modo", modo as f32), ("ganancia_db", 45.0), ("graves_db", 12.0)]);
+            let mut izq = seno(100.0, 0.2, 48_000, FS);
+            let mut der = izq.clone();
+            pedal.procesar(&mut izq, &mut der);
+            let dc = izq[24_000..].iter().sum::<f32>() / 24_000.0;
+            assert!(dc.abs() < 0.003, "modo {modo}: {dc}");
+        }
+    }
+
+    #[test]
     fn cambiar_de_tipo_no_da_golpe() {
         for de in 0..6 {
             for a in (0..6).filter(|a| *a != de) {
@@ -839,6 +901,16 @@ mod tests {
                 assert!(cambio < 1.3 * normal + 0.01, "{de} a {a}: salto {cambio}, normal {normal}");
             }
         }
+    }
+
+    #[test]
+    fn cambiar_de_tipo_no_pierde_un_lado() {
+        let mut pedal = Overdrive::default();
+        listo(&mut pedal, FS, &[("modo", 1.0)]);
+        pedal.aplicar(&valores(&[("modo", 0.0)]));
+        let mut der = seno(220.0, 0.2, 8_192, FS);
+        pedal.procesar(&mut vec![0.0; 8_192], &mut der);
+        assert!(der[6_000..].iter().fold(0.0f32, |m, x| m.max(x.abs())) > 0.05);
     }
 
     #[test]

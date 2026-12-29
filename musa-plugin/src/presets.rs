@@ -13,17 +13,24 @@ pub const VERSION_CALIBRACION: u32 = 6;
 
 static VACIO: BTreeMap<String, f32> = BTreeMap::new();
 
-pub fn dir_presets() -> PathBuf {
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
+pub fn carpeta_musa(variable: &str, en_linux: &str) -> PathBuf {
+    let de = |nombre: &str| std::env::var_os(nombre).map(PathBuf::from).filter(|p| p.is_absolute());
+    let casa = || std::env::home_dir().unwrap_or_default();
+    de(variable)
         .unwrap_or_else(|| {
-            let home = std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_default();
-            home.join(".local/share")
-        });
-    base.join("musa/presets")
+            if cfg!(windows) {
+                de("APPDATA").unwrap_or_else(|| casa().join("AppData").join("Roaming"))
+            } else if cfg!(target_os = "macos") {
+                casa().join("Library/Application Support")
+            } else {
+                casa().join(en_linux)
+            }
+        })
+        .join("musa")
+}
+
+pub fn dir_presets() -> PathBuf {
+    carpeta_musa("XDG_DATA_HOME", ".local/share").join("presets")
 }
 
 pub fn fusionar(guardados: &[Preset], en_disco: &[Preset], conservar_borrados: bool) -> Vec<Preset> {
@@ -42,6 +49,14 @@ pub fn fusionar(guardados: &[Preset], en_disco: &[Preset], conservar_borrados: b
     resultado.extend(nuevos.into_iter().cloned());
     resultado.truncate(MAXIMO_PRESETS);
     resultado
+}
+
+pub fn reunir(guardados: &[Preset], en_disco: &[Preset], manda_el_disco: bool) -> Vec<Preset> {
+    if manda_el_disco {
+        return fusionar(guardados, en_disco, !crate::solo::es_solo());
+    }
+    let nuevos: Vec<Preset> = en_disco.iter().filter(|d| !guardados.iter().any(|g| g.id == d.id)).cloned().collect();
+    fusionar(guardados, &nuevos, true)
 }
 
 pub fn etiqueta_preset(presets: &[Preset], indice: i32) -> String {
@@ -202,15 +217,11 @@ impl Aplicador {
                     .copied()
                     .unwrap_or(0.0),
             );
-            if let Some(i) = nuevo {
-                for id in ORDEN_CADENA {
-                    let valores = presets[i]
-                        .pedales
-                        .get(&id)
-                        .map(|c| &c.valores)
-                        .unwrap_or(&VACIO);
-                    cadena.aplicar(id, valores);
-                }
+            for id in ORDEN_CADENA {
+                let valores = nuevo
+                    .and_then(|i| presets[i].pedales.get(&id))
+                    .map_or(&VACIO, |c| &c.valores);
+                cadena.aplicar(id, valores);
             }
         }
         let estado = encendidos(nuevo.map(|i| &presets[i]), modos);
@@ -276,6 +287,31 @@ mod tests {
         assert_eq!(lista[0].id, "p000");
     }
 
+    #[test]
+    fn al_abrir_un_proyecto_manda_lo_guardado_en_el() {
+        let del_proyecto = preset("a", "1", &[(PedalId::Delay, 0.9)]);
+        let del_disco = [preset("a", "1", &[(PedalId::Delay, 0.1)]), preset("b", "2", &[])];
+        let abierto = reunir(std::slice::from_ref(&del_proyecto), &del_disco, false);
+        assert_eq!(abierto, [del_proyecto.clone(), del_disco[1].clone()]);
+        assert_eq!(reunir(&[del_proyecto], &del_disco, true), del_disco);
+    }
+
+    #[test]
+    fn sin_presets_los_pedales_suenan() {
+        for id in ORDEN_CADENA {
+            let (mut cadena, mut aplicador) = (Cadena::completa(), Aplicador::default());
+            cadena.preparar(48_000.0, 512);
+            let mut modos = SEGUN;
+            modos[posicion(id)] = Modo::Encendido;
+            aplicador.actualizar(&mut cadena, &[], &[], 0, modos);
+            let mut izq = seno(220.0, 0.3, 48_000, 48_000.0);
+            let mut der = izq.clone();
+            cadena.procesar(&mut izq, &mut der);
+            let pico = izq[24_000..].iter().fold(0.0f32, |m, x| m.max(x.abs()));
+            assert!(pico > 0.02, "{id:?}: {pico}");
+        }
+    }
+
     fn ids(presets: &[Preset]) -> Vec<&str> {
         presets.iter().map(|p| p.id.as_str()).collect()
     }
@@ -315,7 +351,7 @@ mod tests {
     fn contenido_actualizado() {
         let viejo = preset("b", "2026-11-02T00:00:00Z", &[(PedalId::Reverb, 0.2)]);
         let nuevo = preset("b", "2026-11-02T00:00:00Z", &[(PedalId::Reverb, 0.9)]);
-        let resultado = fusionar(&[viejo], &[nuevo.clone()], true);
+        let resultado = fusionar(&[viejo], std::slice::from_ref(&nuevo), true);
         assert_eq!(resultado, vec![nuevo]);
     }
 

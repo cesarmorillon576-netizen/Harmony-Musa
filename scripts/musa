@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 raiz="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 binario="$raiz/target/release/musa"
+[ -x "$raiz/musa" ] && binario="$raiz/musa"
 if [ ! -x "$binario" ]; then
     echo "No encuentro $binario; compílalo con: cargo build --release -p musa-plugin --features standalone --bin musa" >&2
     exit 1
@@ -12,7 +13,7 @@ for pid in $(pgrep -u "$UID" -x musa); do
         echo "Musa ya está abierta" >&2
         exit 0
     fi
-    if grep -q '"title": "Harmony Musa"' <<<"$ventanas"; then
+    if grep -Eq '"title": *"Harmony Musa"' <<<"$ventanas"; then
         hyprctl dispatch focuswindow 'title:^(Harmony Musa)$' >/dev/null
         exit 0
     fi

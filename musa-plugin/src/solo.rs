@@ -27,11 +27,7 @@ impl Default for AjustesSolo {
 }
 
 pub fn carpeta_config() -> PathBuf {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join(".config"));
-    base.join("musa")
+    crate::presets::carpeta_musa("XDG_CONFIG_HOME", ".config")
 }
 
 fn archivo() -> PathBuf {

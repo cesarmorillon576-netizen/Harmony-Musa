@@ -357,6 +357,7 @@ impl Cadena {
         }
         self.limitador.ganancia = 1.0;
         self.limitador.sosten = 0;
+        self.lado.energias = [0.0; 2];
     }
 
     pub fn procesar(&mut self, izq: &mut [f32], der: &mut [f32]) {
@@ -820,6 +821,30 @@ mod tests {
             let nivel = tocar(Some(malo));
             assert!((nivel - sana).abs() < 3.0, "{malo}: {nivel} dB contra {sana} dB");
         }
+    }
+
+    #[test]
+    fn reiniciar_deja_cambiar_de_lado() {
+        let mut cadena = Cadena::completa();
+        cadena.preparar(48_000.0, 512);
+        let nota = seno(220.0, 0.2, 48_000, 48_000.0);
+        cadena.procesar(&mut nota.clone(), &mut vec![0.0; 48_000]);
+        cadena.reiniciar();
+        let mut izq = vec![0.0; 24_000];
+        let mut der: Vec<f32> = nota[..24_000].iter().map(|x| x * 0.05).collect();
+        cadena.procesar(&mut izq, &mut der);
+        assert!(izq[12_000..].iter().fold(0.0f32, |m, x| m.max(x.abs())) > 0.005);
+    }
+
+    #[test]
+    fn el_volumen_mudo_no_deja_pasar_el_inicio() {
+        let mut cadena = Cadena::completa();
+        cadena.fijar_salida_db(-40.0);
+        cadena.preparar(48_000.0, 512);
+        let mut izq = seno(220.0, 0.2, 4_800, 48_000.0);
+        let mut der = izq.clone();
+        cadena.procesar(&mut izq, &mut der);
+        assert!(izq.iter().all(|x| *x == 0.0));
     }
 
     #[test]

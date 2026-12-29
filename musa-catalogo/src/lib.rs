@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 pub const VERSION_PRESET: u32 = 2;
+const NOMBRE_MAXIMO: usize = 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -830,6 +831,7 @@ pub fn preparar_preset(preset: &mut Preset) {
             }
         }
     }
+    preset.nombre = nombre_corto(&preset.nombre);
     preset.version = preset.version.max(VERSION_PRESET);
     validar(&mut preset.pedales);
 }
@@ -905,6 +907,15 @@ pub fn es_hecho_a_mano(preset: &Preset) -> bool {
     preset.peticion_original.trim().is_empty()
 }
 
+pub fn nombre_corto(nombre: &str) -> String {
+    nombre.trim().chars().take(NOMBRE_MAXIMO).collect::<String>().trim_end().to_string()
+}
+
+fn reservado_en_windows(nombre: &str) -> bool {
+    let puerto = nombre.strip_prefix("com").or(nombre.strip_prefix("lpt"));
+    matches!(nombre, "con" | "prn" | "aux" | "nul") || puerto.is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit())
+}
+
 pub fn slug(nombre: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
 
@@ -925,6 +936,8 @@ pub fn slug(nombre: &str) -> String {
     let salida = salida.trim_end_matches('-').to_string();
     if salida.is_empty() {
         "preset".to_string()
+    } else if reservado_en_windows(&salida) {
+        format!("preset-{salida}")
     } else {
         salida
     }
@@ -933,8 +946,20 @@ pub fn slug(nombre: &str) -> String {
 pub fn leer_preset(ruta: &Path) -> Result<Preset, String> {
     let texto = std::fs::read_to_string(ruta).map_err(|e| format!("{}: {e}", ruta.display()))?;
     let mut preset: Preset = serde_json::from_str(&texto).map_err(|e| format!("{}: {e}", ruta.display()))?;
+    if preset.version > VERSION_PRESET {
+        return Err(format!("{}: es de una versión más nueva de Musa", ruta.display()));
+    }
     preparar_preset(&mut preset);
     Ok(preset)
+}
+
+fn id_de_copia(carpeta: &Path, id: &str) -> String {
+    format!("{id}-{}", carpeta.file_name().unwrap_or_default().to_string_lossy())
+}
+
+pub fn es_ajena(carpeta: &Path, preset: &Preset) -> bool {
+    let ruta = carpeta.join("preset.json");
+    ruta.exists() && !leer_preset(&ruta).is_ok_and(|otro| otro.id == preset.id || id_de_copia(carpeta, &otro.id) == preset.id)
 }
 
 pub fn listar_presets(dir: &Path) -> Vec<(PathBuf, Preset)> {
@@ -950,7 +975,13 @@ pub fn listar_presets(dir: &Path) -> Vec<(PathBuf, Preset)> {
             Some((ruta, preset))
         })
         .collect();
-    presets.sort_by(|a, b| (&a.1.creado, &a.1.id).cmp(&(&b.1.creado, &b.1.id)));
+    presets.sort_by(|a, b| (&a.1.creado, &a.1.id, &a.0).cmp(&(&b.1.creado, &b.1.id, &b.0)));
+    let mut vistos = std::collections::BTreeSet::new();
+    for (carpeta, preset) in &mut presets {
+        if !vistos.insert(preset.id.clone()) {
+            preset.id = id_de_copia(carpeta, &preset.id);
+        }
+    }
     presets
 }
 

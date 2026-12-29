@@ -1,4 +1,5 @@
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::sync::{mpsc, Mutex};
@@ -78,7 +79,11 @@ impl AjustesOraculo {
         let ruta = archivo();
         std::fs::create_dir_all(crate::solo::carpeta_config())?;
         let temporal = ruta.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temporal)?;
+        let mut opciones = std::fs::OpenOptions::new();
+        opciones.write(true).create_new(true);
+        #[cfg(unix)]
+        opciones.mode(0o600);
+        let mut f = opciones.open(&temporal)?;
         f.write_all(serde_json::to_string_pretty(self)?.as_bytes())?;
         std::fs::rename(temporal, ruta)
     }

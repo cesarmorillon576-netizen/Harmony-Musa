@@ -33,7 +33,7 @@ impl Rampa {
     }
 
     pub fn objetivo(&mut self, valor: f32) {
-        if valor == self.destino {
+        if valor == self.destino || !valor.is_finite() {
             return;
         }
         self.destino = valor;
@@ -69,6 +69,16 @@ impl Rampa {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn un_objetivo_roto_no_envenena_la_rampa() {
+        let mut rampa = Rampa::nueva(20.0);
+        rampa.preparar(1000.0);
+        rampa.fijar(0.5);
+        rampa.objetivo(f32::NAN);
+        rampa.objetivo(1.0);
+        assert!((0..100).map(|_| rampa.siguiente()).all(f32::is_finite) && rampa.actual() == 1.0);
+    }
 
     #[test]
     fn rampa_llega_al_objetivo() {

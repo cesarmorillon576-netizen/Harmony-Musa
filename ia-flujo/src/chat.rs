@@ -69,16 +69,16 @@ fn detectar_ollama() -> Option<IaLocal> {
 fn comando_ollama() -> Option<String> {
     let ruta = std::env::var_os("PATH").unwrap_or_default();
     std::env::split_paths(&ruta)
-        .chain([PathBuf::from("/usr/local/bin"), PathBuf::from("/usr/bin")])
-        .map(|carpeta| carpeta.join("ollama"))
+        .chain(["/usr/local/bin", "/usr/bin", "/opt/homebrew/bin", "/Applications/Ollama.app/Contents/Resources"].map(PathBuf::from))
+        .map(|carpeta| carpeta.join(format!("ollama{}", std::env::consts::EXE_SUFFIX)))
         .find(|p| p.is_file())
-        .map(|p| format!("'{}' serve", p.display()))
+        .map(|p| if cfg!(windows) { format!("\"{}\" serve", p.display()) } else { format!("'{}' serve", p.display()) })
 }
 
 fn carpeta_de_modelos() -> PathBuf {
     std::env::var_os("OLLAMA_MODELS")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".ollama/models"))
+        .unwrap_or_else(|| std::env::home_dir().unwrap_or_default().join(".ollama/models"))
 }
 
 fn modelos_en_disco(carpeta: &Path) -> Vec<String> {

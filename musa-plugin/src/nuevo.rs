@@ -5,6 +5,22 @@ use musa_catalogo::{es_hecho_a_mano, nombre_libre, preset_nuevo, slug, Preset};
 use crate::iconos;
 use crate::presets::MAXIMO_PRESETS;
 
+const DE_FABRICA: [&str; 4] = [
+    include_str!("../fabrica/blues.json"),
+    include_str!("../fabrica/funk.json"),
+    include_str!("../fabrica/ambiente.json"),
+    include_str!("../fabrica/metal.json"),
+];
+
+pub fn estrenar(dir: &Path) {
+    if dir.exists() {
+        return;
+    }
+    for preset in DE_FABRICA.iter().filter_map(|texto| serde_json::from_str(texto).ok()) {
+        let _ = agregar(dir, preset, &[]);
+    }
+}
+
 pub fn crear(dir: &Path, existentes: &[Preset]) -> Result<(PathBuf, Preset), String> {
     let creado = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     agregar(dir, preset_nuevo("Mi sonido".into(), uuid::Uuid::new_v4().to_string(), creado), existentes)
@@ -27,14 +43,14 @@ pub fn agregar(dir: &Path, mut preset: Preset, existentes: &[Preset]) -> Result<
 }
 
 pub fn renombrar(carpeta: &Path, preset: &mut Preset, nombre: &str) -> Result<(), String> {
-    let nombre = nombre.trim();
+    let nombre = musa_catalogo::nombre_corto(nombre);
     if nombre.is_empty() || nombre == preset.nombre {
         return Ok(());
     }
-    preset.nombre = nombre.to_string();
+    preset.nombre = nombre;
     musa_catalogo::escribir_preset_atomico(carpeta, preset).map_err(|e| format!("No se pudo renombrar: {e}"))?;
     if es_hecho_a_mano(preset) {
-        iconos::guardar(carpeta, &preset.nombre)?;
+        let _ = iconos::guardar(carpeta, &preset.nombre);
     }
     Ok(())
 }
@@ -53,6 +69,23 @@ mod tests {
 
     use super::*;
     use crate::presets::MAXIMO_PRESETS;
+
+    #[test]
+    fn la_primera_vez_trae_presets_y_no_regresan_si_los_borran() {
+        let raiz = tempfile::tempdir().unwrap();
+        let dir = raiz.path().join("presets");
+        estrenar(&dir);
+        let lista = musa_catalogo::listar_presets(&dir);
+        let nombres: Vec<_> = lista.iter().map(|(_, p)| p.nombre.as_str()).collect();
+        assert_eq!(nombres, ["Blues de medianoche", "Funk de banqueta", "Marea", "Toro de bronce"]);
+        for ((carpeta, preset), texto) in lista.iter().zip(DE_FABRICA) {
+            assert!(carpeta.join("icono.png").exists());
+            assert_eq!(*preset, serde_json::from_str::<Preset>(texto).unwrap());
+            std::fs::remove_dir_all(carpeta).unwrap();
+        }
+        estrenar(&dir);
+        assert!(musa_catalogo::listar_presets(&dir).is_empty());
+    }
 
     #[test]
     fn crear_escribe_preset_e_icono_con_nombre_libre() {

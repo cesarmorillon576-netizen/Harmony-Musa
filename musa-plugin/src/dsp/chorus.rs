@@ -14,6 +14,7 @@ pub struct Chorus {
     velocidad: f32,
     profundidad: Rampa,
     mezcla: Rampa,
+    entrada: Rampa,
 }
 
 impl Default for Chorus {
@@ -26,6 +27,7 @@ impl Default for Chorus {
             velocidad: 0.8,
             profundidad: Rampa::nueva(30.0),
             mezcla: Rampa::nueva(30.0),
+            entrada: Rampa::nueva(15.0),
         }
     }
 }
@@ -48,6 +50,7 @@ impl Pedal for Chorus {
         self.lineas = [vec![0.0; largo], vec![0.0; largo]];
         self.profundidad.preparar(frecuencia);
         self.mezcla.preparar(frecuencia);
+        self.entrada.preparar(frecuencia);
         self.escritura = 0;
     }
 
@@ -56,6 +59,8 @@ impl Pedal for Chorus {
         self.fase = 0.0;
         self.profundidad.saltar();
         self.mezcla.saltar();
+        self.entrada.fijar(0.0);
+        self.entrada.objetivo(1.0);
     }
 
     fn aplicar(&mut self, valores: &BTreeMap<String, f32>) {
@@ -72,8 +77,9 @@ impl Pedal for Chorus {
         for (l, r) in izq.iter_mut().zip(der.iter_mut()) {
             let profundidad = self.profundidad.siguiente();
             let mezcla = self.mezcla.siguiente();
-            self.lineas[0][self.escritura] = *l;
-            self.lineas[1][self.escritura] = *r;
+            let entrada = self.entrada.siguiente();
+            self.lineas[0][self.escritura] = *l * entrada;
+            self.lineas[1][self.escritura] = *r * entrada;
             for (canal, muestra) in [l, r].into_iter().enumerate() {
                 let lfo = 0.5 + 0.5 * (self.fase * TAU + canal as f32 * FRAC_PI_2).sin();
                 let retardo = (RETARDO_MINIMO_MS + BARRIDO_MS * profundidad * lfo) * ms_a_muestras;

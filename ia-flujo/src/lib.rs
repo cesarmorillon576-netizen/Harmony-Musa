@@ -4,14 +4,18 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 pub mod chat;
+#[cfg(target_os = "linux")]
 pub mod fastsd;
 pub mod ollama;
 pub mod proceso;
+#[cfg(target_os = "linux")]
 pub mod tts;
 
+#[cfg(target_os = "linux")]
 pub use fastsd::generar_imagen;
 pub use ollama::{llm_json, peticion_ollama};
 pub use proceso::ProcesoHijo;
+#[cfg(target_os = "linux")]
 pub use tts::VozProceso;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

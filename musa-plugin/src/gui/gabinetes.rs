@@ -6,14 +6,7 @@ pub(super) fn dibujo(l: &Lienzo, x: f32, y: f32, escala: f32, g: Gabinete, detal
     let (n, pulgadas) = g.bocinas();
     if n == 0 {
         l.aro(x, y, 9.0 * escala, 1.7 * escala, detalle);
-        l.linea(
-            &[
-                (x - 6.0 * escala, y + 6.0 * escala),
-                (x + 6.0 * escala, y - 6.0 * escala),
-            ],
-            1.7 * escala,
-            detalle,
-        );
+        l.linea(&[(x - 6.0 * escala, y + 6.0 * escala), (x + 6.0 * escala, y - 6.0 * escala)], 1.7 * escala, detalle);
         return;
     }
     let columnas = if n > 1 && g != Gabinete::Bajo { 2 } else { 1 };
@@ -28,21 +21,9 @@ pub(super) fn dibujo(l: &Lienzo, x: f32, y: f32, escala: f32, g: Gabinete, detal
         Gabinete::Moderno => GRANATE,
         _ => TINTA,
     };
-    l.caja(
-        x - ancho / 2.0 + escala,
-        y - alto / 2.0 + escala,
-        ancho - 2.0 * escala,
-        alto - 2.0 * escala,
-        fondo,
-    );
+    l.caja(x - ancho / 2.0 + escala, y - alto / 2.0 + escala, ancho - 2.0 * escala, alto - 2.0 * escala, fondo);
     if g == Gabinete::Moderno {
-        l.caja(
-            x - ancho / 2.0,
-            y - alto / 2.0 - 2.5 * escala,
-            ancho,
-            3.0 * escala,
-            SEPIA,
-        );
+        l.caja(x - ancho / 2.0, y - alto / 2.0 - 2.5 * escala, ancho, 3.0 * escala, SEPIA);
         l.caja(x - 4.0 * escala, y - alto / 2.0 - escala, 8.0 * escala, escala, CREMA);
     }
     for i in 0..n {
@@ -53,82 +34,57 @@ pub(super) fn dibujo(l: &Lienzo, x: f32, y: f32, escala: f32, g: Gabinete, detal
     }
 }
 
-pub(super) fn mostrar(base: &Lienzo, ancla: Punto, actual: Gabinete, avance: f32) -> (bool, Option<Gabinete>) {
-    let ctx = base.ui.ctx();
+pub(super) fn mostrar(base: &mut Lienzo, escena: &mut Escena, actual: Gabinete, avance: f32) -> (bool, Option<Gabinete>) {
+    let ctx = base.ui.ctx().clone();
     let marco = base.ui.max_rect();
     let z = base.z;
     let fila = (32.0 / z).max(39.0);
     let ancho = 428.0;
     let alto = 40.0 + fila * 5.0 + 8.0;
-    let pos = base.punto(ancla);
-    let x = ((pos.x - marco.left()) / z)
-        .min(marco.width() / z - ancho - 4.0)
-        .max(0.0);
-    let y = ((pos.y - marco.top()) / z + 4.0 * avance)
-        .min(marco.height() / z - alto - 4.0)
-        .max(0.0);
-    let area = egui::Area::new("selector de gabinetes".into())
-        .order(egui::Order::Foreground)
-        .fixed_pos(marco.min)
-        .fade_in(false)
-        .movable(false)
-        .constrain(false);
-    ctx.memory_mut(|m| m.set_modal_layer(area.layer()));
-    area.show(ctx, |ui| {
+    let pos = base.punto(escena.ancla);
+    let abierto = escena.selector.is_some();
+    let x = ((pos.x - marco.left()) / z).min(marco.width() / z - ancho - 4.0).max(0.0);
+    let y = ((pos.y - marco.top()) / z + 4.0 * avance).min(marco.height() / z - alto - 4.0).max(0.0);
+    let area =
+        egui::Area::new("selector de gabinetes".into()).order(egui::Order::Foreground).fixed_pos(marco.min).fade_in(false).movable(false).constrain(false);
+    let mut pintar = |ui: &mut Ui| {
         ui.set_min_size(marco.size());
         let mut l = Lienzo::nuevo(ui, z);
+        l.material = base.material.clone();
+        l.inactivo = !abierto;
         let fuera = l.zona("fondo", 0.0, 0.0, marco.width() / z, marco.height() / z, Sense::click());
         l.zona("papel", x, y, ancho, alto, Sense::click());
+        l.ui.set_clip_rect(l.marco(x, y, ancho + 4.0, (alto + 4.0) * avance));
+        l.recortar(x, y, ancho + 4.0, (alto + 4.0) * avance);
         l.caja(x + 3.0, y + 3.0, ancho, alto, SEPIA);
         l.caja(x, y, ancho, alto, LINO);
         l.caja(x + 1.0, y + 1.0, ancho - 2.0, alto - 2.0, MARFIL);
+        texturas::papel(&l, l.marco(x + 1.0, y + 1.0, ancho - 2.0, alto - 2.0));
         l.caja(x, y, ancho, 2.0, GRANATE);
         let mut elegido = None;
         let columna = (ancho - 24.0) / 2.0;
         let grupos = [&Gabinete::GUITARRA[..], &Gabinete::BAJO[..]];
-        let opcion = |l: &mut Lienzo, g: Gabinete, izq, arriba, w| {
-            let r = l.zona(g.nombre(), izq, arriba, w, fila, Sense::click());
+        let mut opcion = |l: &mut Lienzo, g: Gabinete, izq, arriba, w| {
+            let zona = l.marco(izq, arriba, w, fila);
+            let r = l.ui.interact(zona, l.ui.id().with(g.nombre()), if abierto { Sense::click() } else { Sense::hover() });
+            let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
             let seleccionado = g == actual;
             if seleccionado || r.hovered() {
                 l.caja(izq, arriba, w, fila, if seleccionado { GRANATE } else { ARENA });
             }
-            let centro = arriba + fila / 2.0;
+            let centro = arriba + fila / 2.0 + escena.suaves.presion(&r);
             dibujo(l, izq + 22.0, centro, 1.0, g, if seleccionado { CREMA } else { SEPIA });
             let tinta = if seleccionado { CREMA } else { TINTA };
-            l.texto(
-                g.nombre(),
-                izq + 44.0,
-                centro,
-                (12.0 / z).max(16.0),
-                Letra::Texto,
-                tinta,
-                Align2::LEFT_CENTER,
-            );
+            l.texto(g.nombre(), izq + 44.0, centro, (12.0 / z).max(16.0), Letra::Texto, tinta, Align2::LEFT_CENTER);
             let (n, pulgadas) = g.bocinas();
             if n > 0 {
-                l.texto(
-                    &format!("{n}x{pulgadas}"),
-                    izq + w - 9.0,
-                    centro,
-                    (11.0 / z).max(14.0),
-                    Letra::Texto,
-                    tinta,
-                    Align2::RIGHT_CENTER,
-                );
+                l.texto(&format!("{n}x{pulgadas}"), izq + w - 9.0, centro, (11.0 / z).max(14.0), Letra::Texto, tinta, Align2::RIGHT_CENTER);
             }
             r.clicked() && !seleccionado
         };
         for (c, grupo) in grupos.iter().enumerate() {
             let izq = x + 8.0 + c as f32 * (columna + 8.0);
-            l.texto(
-                ["Guitarra", "Bajo"][c],
-                izq + 8.0,
-                y + 21.0,
-                20.0,
-                Letra::Titulo,
-                GRANATE,
-                Align2::LEFT_CENTER,
-            );
+            l.texto(["Guitarra", "Bajo"][c], izq + 8.0, y + 21.0, 20.0, Letra::Titulo, GRANATE, Align2::LEFT_CENTER);
             for (i, &g) in grupo.iter().enumerate() {
                 if opcion(&mut l, g, izq, y + 40.0 + i as f32 * fila, columna) {
                     elegido = Some(g);
@@ -141,11 +97,13 @@ pub(super) fn mostrar(base: &Lienzo, ancla: Punto, actual: Gabinete, avance: f32
         if opcion(&mut l, Gabinete::Apagado, derecha, pie, columna) {
             elegido = Some(Gabinete::Apagado);
         }
-        let opciones: Vec<_> = Gabinete::GUITARRA
-            .into_iter()
-            .chain(Gabinete::BAJO)
-            .chain([Gabinete::Apagado])
-            .collect();
+        if !abierto {
+            return (false, None);
+        }
+        if escena.teclado {
+            l.foco();
+        }
+        let opciones: Vec<_> = Gabinete::GUITARRA.into_iter().chain(Gabinete::BAJO).chain([Gabinete::Apagado]).collect();
         let i = opciones.iter().position(|g| *g == actual).unwrap();
         for (tecla, destino) in [
             (
@@ -190,6 +148,12 @@ pub(super) fn mostrar(base: &Lienzo, ancla: Punto, actual: Gabinete, avance: f32
             }
         }
         (fuera.clicked(), elegido)
-    })
-    .inner
+    };
+    if abierto {
+        ctx.memory_mut(|m| m.set_modal_layer(area.layer()));
+        area.show(&ctx, pintar).inner
+    } else {
+        let mut salida = base.ui.new_child(egui::UiBuilder::new().id_salt("cierre").max_rect(marco));
+        pintar(&mut salida)
+    }
 }

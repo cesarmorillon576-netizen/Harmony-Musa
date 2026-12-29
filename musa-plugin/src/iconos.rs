@@ -12,7 +12,7 @@ pub fn rutas_por_id(dir: &Path) -> HashMap<String, PathBuf> {
 
 pub fn leer(ruta: &Path) -> Option<ColorImage> {
     let original = image::open(ruta).ok()?;
-    let imagen = if original.width() > LADO { original.thumbnail(LADO, LADO) } else { original }.to_rgba8();
+    let imagen = if original.width().max(original.height()) > LADO { original.thumbnail(LADO, LADO) } else { original }.to_rgba8();
     let tamano = [imagen.width() as usize, imagen.height() as usize];
     Some(ColorImage::from_rgba_unmultiplied(tamano, imagen.as_raw()))
 }

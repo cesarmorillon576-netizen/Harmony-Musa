@@ -10,7 +10,7 @@ pub struct Tremolo {
     fase: f32,
     velocidad: f32,
     profundidad: Rampa,
-    cuadrada: bool,
+    forma: Rampa,
     borde: Rampa,
     volumen: f32,
 }
@@ -22,7 +22,7 @@ impl Default for Tremolo {
             fase: 0.0,
             velocidad: 5.0,
             profundidad: Rampa::nueva(30.0),
-            cuadrada: false,
+            forma: Rampa::nueva(30.0),
             borde: Rampa::nueva(SUAVIZADO_CUADRADA_MS),
             volumen: 1.0,
         }
@@ -34,30 +34,30 @@ impl Pedal for Tremolo {
         self.fs = frecuencia;
         self.profundidad.preparar(frecuencia);
         self.borde.preparar(frecuencia);
+        self.forma.preparar(frecuencia);
     }
 
     fn reiniciar(&mut self) {
         self.fase = 0.0;
         self.profundidad.saltar();
         self.borde.fijar(1.0);
+        self.forma.saltar();
     }
 
     fn aplicar(&mut self, valores: &BTreeMap<String, f32>) {
         self.velocidad = valor(valores, "velocidad_hz", 5.0).max(0.01);
         self.profundidad
             .objetivo(valor(valores, "profundidad", 0.6).clamp(0.0, 1.0));
-        self.cuadrada = valor(valores, "forma", 0.0) >= 0.5;
+        self.forma.objetivo(if valor(valores, "forma", 0.0) >= 0.5 { 1.0 } else { 0.0 });
     }
 
     fn procesar(&mut self, izq: &mut [f32], der: &mut [f32]) {
         for (l, r) in izq.iter_mut().zip(der.iter_mut()) {
             let profundidad = self.profundidad.siguiente();
-            let onda = if self.cuadrada {
-                self.borde.objetivo(if self.fase < 0.5 { 1.0 } else { 0.0 });
-                1.0 - self.borde.siguiente()
-            } else {
-                0.5 - 0.5 * (TAU * self.fase).cos()
-            };
+            self.borde.objetivo(if self.fase < 0.5 { 1.0 } else { 0.0 });
+            let cuadrada = 1.0 - self.borde.siguiente();
+            let seno = 0.5 - 0.5 * (TAU * self.fase).cos();
+            let onda = seno + (cuadrada - seno) * self.forma.siguiente();
             let ganancia = 1.0 - profundidad * onda;
             self.volumen = ganancia;
             *l *= ganancia;
@@ -100,6 +100,21 @@ mod tests {
             &mut Tremolo::default(),
             &[("velocidad_hz", 5.0), ("profundidad", 0.0), ("forma", 0.0)],
         );
+    }
+
+    #[test]
+    fn cambiar_de_forma_no_truena() {
+        let mut pedal = Tremolo::default();
+        listo(&mut pedal, FS, &[("velocidad_hz", 5.0), ("profundidad", 1.0), ("forma", 0.0)]);
+        for inicio in [2_400, 4_000, 7_000] {
+            for forma in [1.0, 0.0] {
+                pedal.procesar(&mut vec![1.0; inicio], &mut vec![1.0; inicio]);
+                let antes = pedal.volumen;
+                pedal.aplicar(&valores(&[("velocidad_hz", 5.0), ("profundidad", 1.0), ("forma", forma)]));
+                pedal.procesar(&mut [1.0], &mut [1.0]);
+                assert!((pedal.volumen - antes).abs() < 0.02, "{antes} a {}", pedal.volumen);
+            }
+        }
     }
 
     #[test]

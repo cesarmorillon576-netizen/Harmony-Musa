@@ -1,27 +1,58 @@
 use std::fs::File;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+#[cfg(unix)]
 use std::thread::sleep;
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 use crate::ErrorFlujo;
 
+#[cfg(unix)]
 const ESPERA_CIERRE: Duration = Duration::from_secs(3);
+#[cfg(unix)]
 const PRIORIDAD: i32 = 15;
 
+#[cfg(windows)]
+const SIN_VENTANA: u32 = 0x0800_0000;
+#[cfg(windows)]
+const PRIORIDAD_BAJA: u32 = 0x0000_4000;
+
+#[cfg(unix)]
 pub(crate) fn en_segundo_plano(comando: &mut Command) -> &mut Command {
     let preparar = || {
         unsafe {
             libc::setpriority(libc::PRIO_PROCESS, 0, PRIORIDAD);
-            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
-            if libc::getppid() == 1 {
-                libc::raise(libc::SIGTERM);
+            #[cfg(target_os = "linux")]
+            {
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                if libc::getppid() == 1 {
+                    libc::raise(libc::SIGTERM);
+                }
             }
         }
         Ok(())
     };
     unsafe { comando.pre_exec(preparar) }.process_group(0)
+}
+
+#[cfg(unix)]
+fn orden(comando: &str) -> Command {
+    let mut orden = Command::new("sh");
+    orden.arg("-c").arg(format!("exec {comando}"));
+    en_segundo_plano(&mut orden);
+    orden
+}
+
+#[cfg(windows)]
+fn orden(comando: &str) -> Command {
+    let mut orden = Command::new("cmd");
+    orden.raw_arg(format!("/S /C \"{comando}\"")).creation_flags(SIN_VENTANA | PRIORIDAD_BAJA);
+    orden
 }
 
 pub struct ProcesoHijo {
@@ -39,7 +70,7 @@ impl ProcesoHijo {
         let errores = salida
             .try_clone()
             .map_err(|e| ErrorFlujo::Otro(e.to_string()))?;
-        let hijo = en_segundo_plano(Command::new("sh").arg("-c").arg(format!("exec {comando}")))
+        let hijo = orden(comando)
             .current_dir(dir)
             .stdin(Stdio::null())
             .stdout(salida)
@@ -57,11 +88,27 @@ impl ProcesoHijo {
         matches!(self.hijo.try_wait(), Ok(None))
     }
 
+    #[cfg(unix)]
     fn senal_al_grupo(&self, senal: i32) -> bool {
         unsafe { libc::kill(-(self.hijo.id() as i32), senal) == 0 }
     }
 }
 
+#[cfg(windows)]
+impl Drop for ProcesoHijo {
+    fn drop(&mut self) {
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &self.hijo.id().to_string()])
+            .creation_flags(SIN_VENTANA)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let _ = self.hijo.kill();
+        let _ = self.hijo.wait();
+    }
+}
+
+#[cfg(unix)]
 impl Drop for ProcesoHijo {
     fn drop(&mut self) {
         self.senal_al_grupo(libc::SIGTERM);
@@ -79,7 +126,7 @@ impl Drop for ProcesoHijo {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 

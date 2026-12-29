@@ -1,0 +1,83 @@
+name: Compilar
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compilar:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sistema: ubuntu-22.04
+            nombre: Linux
+          - sistema: windows-latest
+            nombre: Windows
+          - sistema: macos-latest
+            nombre: Mac
+    runs-on: ${{ matrix.sistema }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - name: Rust
+        run: rustup update stable && rustup default stable
+      - name: Dependencias
+        if: matrix.nombre == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libgl-dev libjack-jackd2-dev libx11-xcb-dev libxcb1-dev libxcb-dri2-0-dev libxcb-icccm4-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcursor-dev libxkbcommon-dev libxkbcommon-x11-dev
+      - name: Pruebas
+        run: cargo test --release --locked --workspace
+      - name: Plugin
+        if: matrix.nombre != 'Mac'
+        run: cargo xtask bundle musa-plugin --release
+      - name: Plugin para Intel y Apple Silicon
+        if: matrix.nombre == 'Mac'
+        run: |
+          rustup target add x86_64-apple-darwin aarch64-apple-darwin
+          cargo xtask bundle-universal musa-plugin --release
+      - name: Empaquetar
+        run: |
+          paquete="Harmony-Musa-${{ matrix.nombre }}"
+          mkdir -p "$paquete"
+          cp -R target/bundled/"Harmony Musa".* "$paquete/"
+          cp LICENSE "$paquete/"
+          if [ "${{ matrix.nombre }}" = Linux ]; then
+            cargo build --release --locked -p musa-plugin --features standalone --bin musa
+            cp target/release/musa instalar.sh "$paquete/"
+            cp -R scripts "$paquete/"
+            tar -czf "$paquete.tar.gz" "$paquete"
+          elif [ "${{ matrix.nombre }}" = Windows ]; then
+            7z a "$paquete.zip" "$paquete"
+          else
+            ditto -c -k --keepParent "$paquete" "$paquete.zip"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Harmony-Musa-${{ matrix.nombre }}
+          path: Harmony-Musa-*.*
+          if-no-files-found: error
+
+  publicar:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: compilar
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - name: Borrador del release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" Harmony-Musa-* --repo "$GITHUB_REPOSITORY" --draft --prerelease --title "Harmony Musa ${GITHUB_REF_NAME#v}"

@@ -65,6 +65,15 @@ impl Oraculo {
         }
     }
 
+    fn cuidar_clave(&mut self, url_anterior: &str) {
+        if self.ajustes.url != url_anterior {
+            self.ajustes.clave.clear();
+            self.ajustes.modelo.clear();
+            self.modelos.clear();
+            self.listados = None;
+        }
+    }
+
     fn listar_modelos(&mut self) {
         let (url, clave) = (self.ajustes.direccion().to_string(), self.ajustes.clave.trim().to_string());
         let datos = (url.clone(), clave.clone());
@@ -128,6 +137,7 @@ pub fn agregar_sonido(gui: &mut EstadoGui, params: &MusaParams, estado: &Estado,
 
 fn boton(l: &mut Lienzo, e: &mut Escena, clave: &'static str, texto: &str, (x, y, w): (f32, f32, f32), vivo: bool) -> bool {
     let r = l.zona(clave, x, y, w, 36.0, if vivo { Sense::click() } else { Sense::hover() });
+    let y=y+e.suaves.presion(&r);
     let sobre = e.suaves.hacia(clave, 0, if vivo && r.hovered() { 1.0 } else { 0.0 }, 0.075);
     let puesto = e.suaves.hacia(clave, 1, if vivo { 1.0 } else { 0.0 }, 0.12);
     l.caja(x, y, w, 36.0, mezclar(LINO, mezclar(GRANATE, Color32::from_rgb(0x96, 0x42, 0x4c), sobre), puesto));
@@ -276,7 +286,9 @@ pub fn panel_ia(l: &mut Lienzo, (x, y, w): (f32, f32, f32), e: &mut Escena, gui:
         }
         y += 46.0;
         if SERVICIOS[actual].1.is_empty() {
+            let antes = gui.oraculo.ajustes.url.clone();
             cambio |= campo(l, "ia_url", (x, y, w), &mut gui.oraculo.ajustes.url, "https://…/v1", false).lost_focus();
+            gui.oraculo.cuidar_clave(&antes);
             y += 40.0;
         }
         cambio |= campo(l, "ia_clave", (x, y, w), &mut gui.oraculo.ajustes.clave, "API key", true).lost_focus();
@@ -312,5 +324,22 @@ pub fn panel_ia(l: &mut Lienzo, (x, y, w): (f32, f32, f32), e: &mut Escena, gui:
     }
     if cambio {
         guardar_ajustes(gui);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cambiar_de_direccion_olvida_la_clave() {
+        let mut oraculo = Oraculo::default();
+        oraculo.ajustes.url = "https://uno.test/v1".into();
+        oraculo.ajustes.clave = "secreta".into();
+        oraculo.cuidar_clave("https://uno.test/v1");
+        assert_eq!(oraculo.ajustes.clave, "secreta");
+        oraculo.ajustes.url = "https://otro.test/v1".into();
+        oraculo.cuidar_clave("https://uno.test/v1");
+        assert!(oraculo.ajustes.clave.is_empty());
     }
 }

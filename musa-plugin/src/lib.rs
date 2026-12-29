@@ -50,13 +50,14 @@ impl Default for Estado {
     }
 }
 
-pub fn recargar_presets(params: &MusaParams) {
+pub fn recargar_presets(params: &MusaParams, manda_el_disco: bool) {
+    nuevo::estrenar(&presets::dir_presets());
     let en_disco: Vec<_> = musa_catalogo::listar_presets(&presets::dir_presets())
         .into_iter()
         .map(|(_, p)| p)
         .collect();
     let (mut fusionados, previos) = match params.presets.read() {
-        Ok(guardados) => (presets::fusionar(&guardados, &en_disco, !solo::es_solo()), guardados.clone()),
+        Ok(guardados) => (presets::reunir(&guardados, &en_disco, manda_el_disco), guardados.clone()),
         Err(_) => return,
     };
     for preset in &mut fusionados {
@@ -109,7 +110,7 @@ impl Default for Musa {
 impl Plugin for Musa {
     const NAME: &'static str = "Harmony Musa";
     const VENDOR: &'static str = "César";
-    const URL: &'static str = "https://github.com/cesarmorillon576-netizen/Harmony-Musa";
+    const URL: &'static str = "https://github.com/cmorillon/Harmony-Musa";
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
@@ -149,11 +150,13 @@ impl Plugin for Musa {
             .frecuencia
             .store(buffer_config.sample_rate, Ordering::Relaxed);
         self.entrada_mono = audio_io_layout.main_input_channels == NonZeroU32::new(1);
+        self.cadena.fijar_entrada_db(self.params.entrada.value());
+        self.cadena.fijar_salida_db(self.params.salida.value());
         self.cadena.preparar(
             buffer_config.sample_rate,
             buffer_config.max_buffer_size as usize,
         );
-        recargar_presets(&self.params);
+        recargar_presets(&self.params, false);
         self.aplicador.invalidar();
         true
     }

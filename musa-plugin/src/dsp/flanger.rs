@@ -16,6 +16,7 @@ pub struct Flanger {
     profundidad: Rampa,
     realimentacion: Rampa,
     mezcla: Rampa,
+    entrada: Rampa,
 }
 
 impl Default for Flanger {
@@ -29,6 +30,7 @@ impl Default for Flanger {
             profundidad: Rampa::nueva(30.0),
             realimentacion: Rampa::nueva(30.0),
             mezcla: Rampa::nueva(30.0),
+            entrada: Rampa::nueva(15.0),
         }
     }
 }
@@ -41,6 +43,7 @@ impl Pedal for Flanger {
         self.profundidad.preparar(frecuencia);
         self.realimentacion.preparar(frecuencia);
         self.mezcla.preparar(frecuencia);
+        self.entrada.preparar(frecuencia);
         self.escritura = 0;
     }
 
@@ -50,6 +53,8 @@ impl Pedal for Flanger {
         self.profundidad.saltar();
         self.realimentacion.saltar();
         self.mezcla.saltar();
+        self.entrada.fijar(0.0);
+        self.entrada.objetivo(1.0);
     }
 
     fn aplicar(&mut self, valores: &BTreeMap<String, f32>) {
@@ -69,11 +74,12 @@ impl Pedal for Flanger {
             let profundidad = self.profundidad.siguiente();
             let realimentacion = self.realimentacion.siguiente();
             let mezcla = self.mezcla.siguiente();
+            let entrada = self.entrada.siguiente();
             for (canal, muestra) in [l, r].into_iter().enumerate() {
                 let lfo = 0.5 + 0.5 * (self.fase * TAU + canal as f32 * FRAC_PI_2).sin();
                 let retardo = (RETARDO_MINIMO_MS + BARRIDO_MS * profundidad * lfo) * ms_a_muestras;
                 let mojado = leer_interpolado(&self.lineas[canal], self.escritura, retardo.max(1.0));
-                self.lineas[canal][self.escritura] = *muestra + (realimentacion * mojado).tanh();
+                self.lineas[canal][self.escritura] = *muestra * entrada + (realimentacion * mojado).tanh();
                 *muestra += (mojado - *muestra) * mezcla;
             }
             self.escritura = (self.escritura + 1) % largo;

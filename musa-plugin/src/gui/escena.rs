@@ -15,7 +15,7 @@ const PERFIL_ALTURA: [f32; 11] = [0.0, 0.07, 0.16, 0.27, 0.38, 0.47, 0.57, 0.69,
 const PERFIL_RADIO: [f32; 11] = [0.47, 0.415, 0.47, 0.75, 0.95, 1.0, 0.965, 0.81, 0.625, 0.475, 0.41];
 const RESPUESTA_S: f32 = 0.075;
 const CONTROL_S: f32 = 0.12;
-const TRASLADO_S: f32 = 0.19;
+const ASIENTO_S: f32 = 0.034;
 const CAIDA_S: f32 = 0.26;
 const BARRIDO_S: f32 = 1.3;
 const FILA: f32 = 36.0;
@@ -28,7 +28,7 @@ const ENTRE_FILAS_S: f32 = 0.012;
 const GIRO_DESDE: f32 = PI * 0.75;
 const GIRO: f32 = PI * 1.5;
 const NOTA_VIVA: f32 = 0.12;
-const PASO_S: f32 = 0.045;
+const PINCEL_S: f32 = 0.195;
 const ALTO_OPCION: f32 = 36.0;
 const PISO_SUBE_DB_S: f32 = 8.0;
 const PISO_MAXIMO_DB: f32 = -14.0;
@@ -46,16 +46,17 @@ pub struct Escena {
     pub suaves: Suaves,
     pub t: f32,
     pub(super) selector: Option<(usize, String)>,
-    ancla: Punto,
+    pub(super) ancla: Punto,
     ultimo: Option<Instant>,
     ritmo: f32,
     desfase: f32,
     preset: Option<String>,
-    saliente: Option<(String, String)>,
+    portada: Option<usize>,
+    pub(super) teclado: bool,
     cambio: f32,
     pub elegido: usize,
     panel_inicial: Option<usize>,
-    pintado: [bool; PEDALES],
+    panel_visible: Option<usize>,
     pub(super) publico: Publico,
     historia: VecDeque<(f32, f32)>,
     nivel: f32,
@@ -83,11 +84,12 @@ impl Default for Escena {
             ritmo: 0.0167,
             desfase: 0.0,
             preset: None,
-            saliente: None,
+            portada: None,
+            teclado: false,
             cambio: -9.0,
             elegido: 2,
             panel_inicial: None,
-            pintado: [false; PEDALES],
+            panel_visible: None,
             publico: Publico::default(),
             historia: VecDeque::new(),
             nivel: 0.0,
@@ -181,6 +183,17 @@ impl Plano {
             chico,
         }
     }
+
+    fn medidas(&self, escala: f32) -> texturas::Medidas {
+        let alto = self.h - self.y - 40.0;
+        let ancho = self.panel_x - self.m - self.lista_w - if self.w < 900.0 { 40.0 } else { 60.0 };
+        texturas::Medidas {
+            banda: (self.x1 - self.m, self.banda_h),
+            cuerpo: (ancho.min(alto * 0.86), alto),
+            dientes: if self.chico { 12.0 } else { 17.0 },
+            escala,
+        }
+    }
 }
 
 pub fn escala(w: f32, h: f32) -> f32 {
@@ -188,6 +201,17 @@ pub fn escala(w: f32, h: f32) -> f32 {
         (w / 840.0).min(h / 600.0).max(0.4)
     } else {
         (w / 1_100.0).min(h / 700.0).clamp(1.0, 2.4)
+    }
+}
+
+impl Panel {
+    fn indice(self, elegido: usize) -> usize {
+        match self {
+            Panel::Pedal => elegido,
+            Panel::Afinador => PEDALES,
+            Panel::Ajustes => PEDALES + 1,
+            Panel::Nuevo => PEDALES + 2,
+        }
     }
 }
 
@@ -423,29 +447,46 @@ pub fn pintar(
             });
         }
     }
+    ui.input(|i| {
+        for ev in &i.events {
+            match ev {
+                egui::Event::Key { key: Key::Tab | Key::ArrowUp | Key::ArrowDown | Key::ArrowRight | Key::ArrowLeft, pressed: true, .. } => {
+                    escena.teclado = true
+                }
+                egui::Event::PointerButton { .. } | egui::Event::PointerMoved(_) => escena.teclado = false,
+                _ => (),
+            }
+        }
+    });
     escena.notar_cambios(activo);
+    let (cambiar, tinta) = escena.suaves.relevo("portada", escena.portada != vigente && escena.cambio >= 0.0);
+    if cambiar || escena.cambio < 0.0 {
+        escena.portada = vigente;
+    }
+    let mostrado = escena.portada.and_then(|i| presets.get(i));
     let prendidos = crate::presets::encendidos(activo, params.modos());
     let mut l = Lienzo::nuevo(ui, z);
-    l.caja(0.0, 0.0, plano.w, plano.h, MARFIL);
+    l.material = gui.texturas.pedir(l.ui.ctx(), plano.medidas(z * l.ui.ctx().pixels_per_point()));
+    if l.material.is_some() {
+        texturas::papel(&l, marco);
+    } else {
+        l.caja(0.0, 0.0, plano.w, plano.h, MARFIL);
+    }
     l.caja(0.0, 0.0, plano.w, 5.0, GRANATE);
     let ayuda = cabecera(&mut l, &plano, escena, gui, params, estado, setter);
-    banda(&mut l, &plano, escena, gui, params, estado, setter, vigente, activo);
+    banda(&mut l, &plano, escena, gui, params, estado, setter, vigente, mostrado, activo, tinta);
     lista(&mut l, &plano, escena, gui, params, setter, presets, vigente);
     anfora(&mut l, &plano, escena, gui, params, estado, setter, vigente, prendidos);
-    let destino = match gui.panel {
-        Panel::Pedal => escena.elegido,
-        Panel::Afinador => PEDALES,
-        Panel::Ajustes => PEDALES + 1,
-        Panel::Nuevo => PEDALES + 2,
-    };
-    let inicial = *escena.panel_inicial.get_or_insert(destino);
-    for i in 0..PEDALES + 3 {
-        let visible = escena.suaves.desde("contenido", i, (i == inicial) as u8 as f32, (i == destino) as u8 as f32, CONTROL_S);
-        if visible < 0.001 && i != destino {
-            continue;
-        }
-        l.opacidad = visible * visible;
-        l.inactivo = i != destino;
+    let destino = gui.panel.indice(escena.elegido);
+    let i = *escena.panel_visible.get_or_insert(destino);
+    let (cambiar, visible) = escena.suaves.relevo("panel_visible", i != destino);
+    if cambiar {
+        escena.panel_visible = Some(destino);
+    }
+    let i = escena.panel_visible.unwrap();
+    l.opacidad = if i < PEDALES { visible.min(tinta) } else { visible };
+    l.inactivo = i != destino || (i < PEDALES && escena.portada != vigente);
+    if l.opacidad > 0.001 {
         if i == PEDALES {
             panel_afinador(&mut l, &plano, escena, gui, estado);
         } else if i == PEDALES + 1 {
@@ -457,7 +498,7 @@ pub fn pintar(
                 escena.elegido = 0;
             }
         } else {
-            panel_pedal(&mut l, &plano, escena, gui, params, estado, setter, vigente, activo, prendidos, i);
+            panel_pedal(&mut l, &plano, escena, gui, params, estado, setter, vigente, mostrado, prendidos, i);
         }
     }
     l.opacidad = 1.0;
@@ -472,14 +513,18 @@ pub fn pintar(
         l.alfa = 1.0;
     }
     let abierto = escena.selector.is_some();
-    let avance = escena.suaves.desde("selector", 0, 0.0, abierto as u8 as f32, 0.034);
-    if let (Some((indice, _)), Some(preset)) = (&escena.selector, activo) {
-        let indice = *indice;
-        let (cierra, elegido) = gabinetes::mostrar(&l, escena.ancla, preset.gabinete, avance);
-        if cierra {
-            escena.selector = None;
-        } else if let Some(g) = elegido {
-            elegir_gabinete(params, estado, gui, indice, g);
+    if escena.teclado && !abierto {
+        l.foco();
+    }
+    let avance = escena.suaves.desde("selector", 0, 0.0, abierto as u8 as f32, ASIENTO_S);
+    if let (Some(indice), Some(preset)) = (vigente, activo) {
+        if abierto || avance > 0.005 {
+            let (cierra, elegido) = gabinetes::mostrar(&mut l, escena, preset.gabinete, avance);
+            if cierra {
+                escena.selector = None;
+            } else if let Some(g) = elegido {
+                elegir_gabinete(params, estado, gui, indice, g);
+            }
         }
     }
 }
@@ -550,7 +595,8 @@ fn cabecera(
     for (k, boton) in [Boton::Ajustes, Boton::Recargar, Boton::Nuevo, Boton::Afinador].into_iter().enumerate() {
         let cx = derecha - 18.0;
         let r = l.zona(("boton", k), cx - 18.0, 13.0, 36.0, 36.0, Sense::click());
-        let sobre = e.suaves.hacia("boton", k, if r.hovered() { 1.0 } else { 0.0 }, RESPUESTA_S);
+        let presion = e.suaves.presion(&r);
+        let sobre = e.suaves.hacia("boton", k, r.hovered() as u8 as f32, ASIENTO_S);
         let suyo = match boton {
             Boton::Ajustes => Some(Panel::Ajustes),
             Boton::Nuevo => Some(Panel::Nuevo),
@@ -560,7 +606,7 @@ fn cabecera(
         let abierto = suyo == Some(gui.panel);
         let puesto = e.suaves.hacia("boton_puesto", k, if abierto { 1.0 } else { 0.0 }, CONTROL_S);
         l.disco(cx, 31.0, 17.0, mezclar(mezclar(MARFIL, ARENA_VIVA, sobre), GRANATE, puesto));
-        boton.dibujar(l, cx, 31.0, mezclar(TINTA, CREMA, puesto));
+        boton.dibujar(l, cx, 31.0 + presion * 1.6, mezclar(TINTA, CREMA, puesto));
         if boton == Boton::Ajustes && gui.solo.as_ref().is_some_and(|s| s.informe.aviso.is_some()) {
             l.disco(cx + 9.0, 22.0, 4.0, GRANATE);
         }
@@ -620,14 +666,16 @@ fn volumen(l: &mut Lienzo, e: &mut Escena, setter: &ParamSetter, param: &FloatPa
     l.texto(nombre, izq + largo / 2.0, 45.0, 12.0, Letra::Texto, Color32::from_rgb(0x4a, 0x35, 0x2b), Align2::CENTER_CENTER);
 }
 
-fn teatro(l: &mut Lienzo, p: &Plano, e: &mut Escena) -> f32 {
+fn teatro(l: &mut Lienzo, p: &Plano, e: &mut Escena) {
     let (alto, y) = (p.banda_h * 1.05, p.banda_y + 5.0);
     let ancho = 1.8;
     let cx = p.x1 - alto * ancho - 14.0;
-    let gradas = 8;
-    for i in 0..gradas {
-        let r = alto * (0.4 + 0.6 * i as f32 / (gradas - 1) as f32);
-        l.arco((cx, y), (r * ancho, r * 0.86), 0.02, 3.121, 1.0, Color32::from_rgb(0x86, 0x41, 0x46));
+    if l.material.is_none() {
+        let gradas = 8;
+        for i in 0..gradas {
+            let r = alto * (0.4 + 0.6 * i as f32 / (gradas - 1) as f32);
+            l.arco((cx, y), (r * ancho, r * 0.86), 0.02, 3.121, 1.0, Color32::from_rgb(0x86, 0x41, 0x46));
+        }
     }
     for fila in 0..FILAS {
         let r = alto * (0.4 + 0.6 * (fila as f32 + 0.5) / FILAS as f32);
@@ -639,13 +687,15 @@ fn teatro(l: &mut Lienzo, p: &Plano, e: &mut Escena) -> f32 {
             l.disco(cx + c * r * ancho, y + s * r * 0.86 - alto * 0.034 * brinco, alto * (0.0125 + 0.008 * brinco), color);
         }
     }
-    let escenario: Vec<Punto> = (0..=24)
-        .map(|i| {
-            let (s, c) = (i as f32 / 24.0 * PI).sin_cos();
-            (cx + c * alto * 0.29 * ancho, y + s * alto * 0.25)
-        })
-        .collect();
-    l.convexo(&escenario, Color32::from_rgb(0x6a, 0x22, 0x2d));
+    if l.material.is_none() {
+        let escenario: Vec<Punto> = (0..=24)
+            .map(|i| {
+                let (s, c) = (i as f32 / 24.0 * PI).sin_cos();
+                (cx + c * alto * 0.29 * ancho, y + s * alto * 0.25)
+            })
+            .collect();
+        l.convexo(&escenario, Color32::from_rgb(0x6a, 0x22, 0x2d));
+    }
     let quieto = e.suaves.hacia("quieto", 0, if e.callado > SILENCIO_S { 1.0 } else { 0.0 }, if e.callado > SILENCIO_S { BARRIDO_S * 0.5 } else { CONTROL_S });
     if quieto > 0.01 {
         let tam = p.banda_h * 0.2;
@@ -655,7 +705,6 @@ fn teatro(l: &mut Lienzo, p: &Plano, e: &mut Escena) -> f32 {
         l.soltar();
         l.alfa = 1.0;
     }
-    cx - alto * ancho
 }
 
 fn humo(l: &mut Lienzo, p: &Plano, e: &mut Escena, pensando: bool) {
@@ -686,78 +735,80 @@ fn banda(
     estado: &Estado,
     setter: &ParamSetter,
     vigente: Option<usize>,
+    mostrado: Option<&Preset>,
     activo: Option<&Preset>,
+    tinta: f32,
 ) {
     let (y, h) = (p.banda_y, p.banda_h);
-    l.caja(p.m, y, p.x1 - p.m, h, GRANATE);
-    l.recortar(p.m, y, p.x1 - p.m, h);
-    let limite = teatro(l, p, e);
-    humo(l, p, e, gui.oraculo.pensando.is_some());
-    let coincide = e.saliente.as_ref().map(|(id, _)| id.as_str()) == activo.map(|p| p.id.as_str());
-    let mostrar = coincide || e.cambio < 0.0;
-    let tinta = e.suaves.desde("portada", 0, 1.0, mostrar as u8 as f32, if mostrar { CONTROL_S } else { RESPUESTA_S * 0.5 });
-    if mostrar || tinta < 0.015 {
-        match (activo, &mut e.saliente) {
-            (Some(preset), Some((id, nombre))) if *id == preset.id => {
-                if *nombre != preset.nombre {
-                    nombre.clone_from(&preset.nombre);
-                }
-            }
-            (preset, portada) => *portada = preset.map(|p| (p.id.clone(), p.nombre.clone())),
-        }
-    }
+    let limite = p.x1 - h * 1.05 * 3.6 - 14.0;
     l.fluido = tinta < 0.999;
     let radio = h * 0.36;
     let (ix, iy) = (p.m + 18.0 + radio, y + h / 2.0);
     let nx = ix + radio + 22.0;
     let ancho = limite - nx - 16.0;
     let (ny, tam) = (y + h * 0.37, if p.chico { 33.0 } else { 44.0 });
+    let nombre = mostrado.map_or("Sin preset", |p| p.nombre.as_str());
+    let (texto, tam_nombre) = l.ajustado(nombre, ancho, tam, 18.0, Letra::Titulo);
+    let medido = l.ancho(&texto, tam_nombre, Letra::Titulo);
+    l.recortar(p.m, y, p.x1 - p.m, h);
+    if l.material.is_some() {
+        texturas::banda(l, l.marco(p.m, y, p.x1 - p.m, h), nx + if e.editando_nombre { ancho } else { medido });
+    } else {
+        l.caja(p.m, y, p.x1 - p.m, h, GRANATE);
+    }
+    teatro(l, p, e);
+    humo(l, p, e, gui.oraculo.pensando.is_some());
     l.alfa = tinta;
     l.disco(ix, iy, radio, TINTA);
-    if let Some(t) = e.saliente.as_ref().and_then(|(id, _)| gui.icono(id)) {
+    if let Some(t) = mostrado.and_then(|p| gui.icono(&p.id)) {
         l.retrato(&t, ix, iy, radio * (0.96 + 0.04 * tinta), (1.0 - tinta) * -0.12);
     }
     l.alfa = 1.0;
     l.aro(ix, iy, radio + 3.5, 1.6, CREMA);
-    let nombre = e.saliente.as_ref().map_or("Sin preset", |(_, nombre)| nombre.as_str());
     match (vigente, activo) {
         (Some(indice), Some(preset)) if e.editando_nombre => campo_nombre(l, e, gui, params, indice, preset, (nx, ny, ancho, tam)),
         _ => {
             l.alfa = tinta;
-            let (texto, tam) = l.ajustado(nombre, ancho, tam, 18.0, Letra::Titulo);
+            let tam = tam_nombre;
             l.texto(&texto, nx + (1.0 - tinta) * 6.0, ny, tam, Letra::Titulo, CREMA, Align2::LEFT_CENTER);
             l.alfa = 1.0;
-            let medido = l.ancho(&texto, tam, Letra::Titulo);
+
             if activo.is_some() && l.zona("nombre", nx, ny - tam * 0.6, medido, tam * 1.2, Sense::click()).clicked() {
                 e.editando_nombre = true;
             }
         }
     }
+    l.fluido = false;
     let (Some(indice), Some(preset)) = (vigente, activo) else {
         l.soltar();
         return;
     };
-    l.fluido = false;
+    l.alfa = tinta;
     let by = y + h * 0.76;
-    let texto = preset.gabinete.nombre();
+    let gabinete=mostrado.unwrap_or(preset).gabinete;
+    let texto = gabinete.nombre();
     let w = l.ancho(texto, 14.0, Letra::Texto) + 50.0;
     let alto = (32.0 / l.z).max(32.0);
     e.ancla = (nx, by + alto / 2.0);
     let r = l.zona("gabinete", nx, by - alto / 2.0, w, alto, Sense::click());
+    let presion = e.suaves.presion(&r);
+    let by = by + presion;
     let sobre = e.suaves.hacia("gabinete", 0, if r.hovered() { 1.0 } else { 0.0 }, RESPUESTA_S);
     l.caja(nx, by - 13.0, w, 26.0, mezclar(TINTA, SEPIA, sobre));
-    gabinetes::dibujo(l, nx + 20.0, by, 0.66, preset.gabinete, CREMA);
+    gabinetes::dibujo(l, nx + 20.0, by, 0.66, gabinete, CREMA);
     l.texto(texto, nx + 38.0, by, 14.0, Letra::Texto, CREMA, Align2::LEFT_CENTER);
     if r.clicked() {
         e.selector = Some((indice, preset.id.clone()));
     }
+    l.alfa = 1.0;
     let pendiente = gui.sin_guardar.contains_key(&preset.id);
     let v = e.suaves.hacia("guardar", 0, if pendiente { 1.0 } else { 0.0 }, CONTROL_S);
     if v > 0.02 {
-        l.alfa = v;
+        l.alfa = v * tinta;
         let w2 = l.ancho("Guardar", 14.0, Letra::Firme) + 28.0;
         let x = nx + w + 8.0 - (1.0 - v) * 10.0;
         let r = l.zona("guardar", x, by - 14.0, w2, 28.0, Sense::click());
+        let by = by + e.suaves.presion(&r);
         let sobre = e.suaves.hacia("guardar", 1, if r.hovered() { 1.0 } else { 0.0 }, RESPUESTA_S);
         l.caja(x, by - 13.0, w2, 26.0, mezclar(CREMA, Color32::WHITE, sobre));
         l.texto("Guardar", x + w2 / 2.0, by, 14.0, Letra::Firme, GRANATE, Align2::CENTER_CENTER);
@@ -769,7 +820,15 @@ fn banda(
     l.soltar();
 }
 
-fn campo_nombre(l: &mut Lienzo, e: &mut Escena, gui: &mut EstadoGui, params: &MusaParams, indice: usize, preset: &Preset, (x, y, w, tam): (f32, f32, f32, f32)) {
+fn campo_nombre(
+    l: &mut Lienzo,
+    e: &mut Escena,
+    gui: &mut EstadoGui,
+    params: &MusaParams,
+    indice: usize,
+    preset: &Preset,
+    (x, y, w, tam): (f32, f32, f32, f32),
+) {
     let nuevo = gui.nombre.as_ref().is_none_or(|(id, _)| *id != preset.id);
     if nuevo {
         gui.nombre = Some((preset.id.clone(), preset.nombre.clone()));
@@ -794,7 +853,16 @@ fn campo_nombre(l: &mut Lienzo, e: &mut Escena, gui: &mut EstadoGui, params: &Mu
 }
 
 #[allow(clippy::too_many_arguments)]
-fn lista(l: &mut Lienzo, p: &Plano, e: &mut Escena, gui: &mut EstadoGui, params: &MusaParams, setter: &ParamSetter, presets: &[Preset], vigente: Option<usize>) {
+fn lista(
+    l: &mut Lienzo,
+    p: &Plano,
+    e: &mut Escena,
+    gui: &mut EstadoGui,
+    params: &MusaParams,
+    setter: &ParamSetter,
+    presets: &[Preset],
+    vigente: Option<usize>,
+) {
     let (x, y, w) = (p.m, p.y, p.lista_w);
     if presets.is_empty() {
         l.texto("Crea uno con +", x, y + 18.0, 15.0, Letra::Texto, SEPIA, Align2::LEFT_CENTER);
@@ -819,8 +887,8 @@ fn lista(l: &mut Lienzo, p: &Plano, e: &mut Escena, gui: &mut EstadoGui, params:
     }
     meta = meta.clamp(0.0, tope);
     e.recorrido = Some(meta);
-    let corrido = e.suaves.hacia("lista", 0, meta, TRASLADO_S);
-    let marcada = e.suaves.hacia("lista", 1, actual * FILA, TRASLADO_S);
+    let corrido = e.suaves.hacia("lista", 0, meta, ASIENTO_S);
+    let marcada = e.suaves.hacia("lista", 1, actual * FILA, ASIENTO_S);
     l.recortar(x, y, w, alto);
     l.fluido = (corrido - meta).abs() > 0.05;
     for (i, preset) in presets.iter().enumerate() {
@@ -832,7 +900,7 @@ fn lista(l: &mut Lienzo, p: &Plano, e: &mut Escena, gui: &mut EstadoGui, params:
         if r.clicked() {
             fijar_preset(params, setter, i as i32);
         }
-        let sobre = e.suaves.hacia("fila", i, if r.hovered() { 1.0 } else { 0.0 }, RESPUESTA_S);
+        let sobre = e.suaves.hacia("fila", i, r.hovered() as u8 as f32, ASIENTO_S) + 0.45 * e.suaves.presion(&r);
         if sobre > 0.002 {
             l.caja(x, fy + 1.0, w, FILA - 2.0, mezclar(MARFIL, ARENA, sobre));
         }
@@ -884,35 +952,47 @@ fn anfora(
 ) {
     let cx = (p.m + p.lista_w + p.panel_x) / 2.0;
     let (y0, y1) = (p.y + 14.0, p.h - 26.0);
-    let dientes = if p.chico { 12.0 } else { 17.0 };
+    let medidas = p.medidas(l.z);
+    let dientes = medidas.dientes;
     let alto = y1 - y0;
     let bh = (alto - dientes) / PEDALES as f32;
-    let medio = ((p.panel_x - p.m - p.lista_w) / 2.0 - if p.w < 900.0 { 20.0 } else { 30.0 }).min(alto * 0.43);
+    let medio = medidas.cuerpo.0 * 0.5;
+    let rect = l.marco(cx - medio, y0, medio * 2.0, alto);
     let radio = |y: f32| medio * radio_vasija((y - y0) / alto);
     let filas = |a: f32, b: f32, n: usize| (0..=n).map(move |i| a + (b - a) * i as f32 / n as f32);
 
-    let elegido = e.suaves.hacia("elegido", 0, e.elegido as f32, CONTROL_S);
-    let sy = y0 + (elegido + 0.5) * bh;
-    let muestra = e.suaves.hacia("panel", 0, if gui.panel == Panel::Pedal { 1.0 } else { 0.0 }, CONTROL_S);
     for s in [-1.0, 1.0] {
         let (ay, by) = (y0 + bh * 0.62, y0 + bh * 3.25);
         let grueso = (medio * 0.062).max(9.0);
         let hombro = (cx + s * medio, ay + bh * 0.75);
-        let mut asa = cubica((cx + s * (radio(ay) - 6.0), ay), (cx + s * medio * 0.72, ay - bh * 0.75), (cx + s * medio * 1.02, ay - bh * 0.35), hombro, 18);
-        asa.extend(cubica(hombro, (cx + s * medio * 0.985, ay + bh * 1.55), (cx + s * medio * 0.86, by - bh * 0.55), (cx + s * (radio(by) - 9.0), by), 18).into_iter().skip(1));
+        let mut asa = cubica((cx + s * (radio(ay) - 6.0), ay), (cx + s * medio * 0.72, ay - bh * 0.75), (cx + s * medio * 1.02, ay - bh * 0.35), hombro, 34);
+        asa.extend(
+            cubica(hombro, (cx + s * medio * 0.985, ay + bh * 1.55), (cx + s * medio * 0.86, by - bh * 0.55), (cx + s * (radio(by) - 9.0), by), 32)
+                .into_iter()
+                .skip(1),
+        );
         l.linea(&asa, grueso, TINTA);
-        l.linea(&asa, grueso * 0.24, BARRO);
+        l.linea(&asa, grueso * 0.28, BARRO);
+        l.linea(&asa, 1.0, mezclar(BARRO, TIERRA, 0.68));
+        for i in [4, 5, 6, 58, 59, 60] {
+            let (x, y) = asa[i];
+            let (a, b) = asa[i + 1];
+            let t = grueso * 0.41 / (a - x).hypot(b - y);
+            let (dx, dy) = ((y - b) * t, (a - x) * t);
+            l.linea(&[(x - dx, y - dy), (x + dx, y + dy)], 1.05, BARRO);
+        }
     }
-    l.franja(cx, filas(y0, y1, 90).map(|y| (y, radio(y))), BARRO);
+    if let Some(m) = &l.material {
+        l.esmalte(Some(&m.barro), rect, filas(y0, y1, 90).map(|y| (y, cx - radio(y), cx + radio(y))));
+    } else {
+        l.franja(cx, filas(y0, y1, 90).map(|y| (y, radio(y))), BARRO);
+    }
 
     let mut brillos = [0.0; PEDALES];
     for (i, id) in ORDEN_CADENA.into_iter().enumerate() {
         let y = y0 + i as f32 * bh;
         let cy = y + bh / 2.0;
-        if e.t > e.cambio + RESPUESTA_S + i as f32 * PASO_S {
-            e.pintado[i] = prendidos[i];
-        }
-        let on = e.suaves.hacia("franja", i, if e.pintado[i] { 1.0 } else { 0.0 }, CONTROL_S);
+        let on = e.suaves.paso("franja", i, prendidos[i], PINCEL_S);
         brillos[i] = on;
         let a = radio(cy);
         let r = l.zona(("pedal", i), cx - a, y, 2.0 * a, bh, Sense::click());
@@ -926,9 +1006,23 @@ fn anfora(
                 e.elegido = i;
             }
         }
-        let sobre = e.suaves.hacia("franja_sobre", i, if r.hovered() { 1.0 } else { 0.0 }, CONTROL_S);
-        if sobre > 0.002 {
-            l.franja(cx, filas(y, y + bh, 8).map(|y| (y, radio(y))), mezclar(BARRO, Color32::from_rgb(0xe9, 0xc2, 0x93), sobre));
+        let sobre = e.suaves.hacia("franja_sobre", i, r.hovered() as u8 as f32, ASIENTO_S);
+        let presion = e.suaves.presion(&r);
+        let extremo = radio(y).max(a).max(radio(y + bh));
+        let frente = cx + (2.0 * on - 1.0) * (extremo + 1.0);
+        if on > 0.0 {
+            let n = if on < 1.0 { (bh * l.z * 1.4).ceil() as usize } else { 10 };
+            let tramo = filas(y, y + bh, n).map(|yy| {
+                let r = radio(yy);
+                let u = (yy - cy) / bh;
+                let punta = if on < 1.0 { texturas::cerdas(i, u) * 4.0 * on * (1.0 - on) } else { 0.0 };
+                (yy, cx - r, (frente + punta).clamp(cx - r, cx + r))
+            });
+            l.esmalte(l.material.as_ref().map(|m| &m.barniz), rect, tramo);
+        }
+        if sobre > 0.002 || presion > 0.0 {
+            let color = mezclar(BARRO, CREMA, 0.27);
+            l.franja(cx, filas(y, y + bh, 10).map(|y| (y, radio(y))), color.gamma_multiply(0.08 * sobre + 0.09 * presion));
         }
         let tam = if bh < 37.0 { 14.5 } else { 16.5 };
         let hueco = l.ancho(NOMBRES[i], tam, Letra::Firme) / 2.0 + 11.0;
@@ -943,25 +1037,31 @@ fn anfora(
             }
             l.texto(NOMBRES[i], cx, cy, tam, Letra::Firme, nombre, Align2::CENTER_CENTER);
         };
-        if on < 0.985 {
-            capa(l, &Gesto::default(), TIERRA, Color32::from_rgb(0x45, 0x27, 0x14));
+        if on < 1.0 {
+            if on > 0.0 {
+                l.recortar(frente, y, cx + extremo - frente, bh);
+            }
+            capa(l, &Gesto::default(), TIERRA, LETRA_BARRO);
+            if on > 0.0 {
+                l.soltar();
+            }
         }
-        if on > 0.015 {
-            let frente = medio * 1.14 * on;
-            let barniz = mezclar(TINTA, Color32::from_rgb(0x54, 0x28, 0x1f), sobre * 0.3);
-            let redondeo = |yy: f32| {
-                let u = ((yy - cy) / (bh / 2.0)).abs();
-                frente * (1.0 - 0.07 * u.powi(4))
-            };
-            l.franja(cx, filas(y, y + bh, 10).map(|yy| (yy, radio(yy).min(redondeo(yy)))), barniz);
-            l.recortar(cx - frente * 0.985, y, frente * 1.97, bh);
+        if on > 0.0 {
+            if on < 1.0 {
+                l.recortar(cx - extremo - 1.0, y, frente - cx + extremo + 1.0, bh);
+            }
             capa(l, &gesto, BARRO, CREMA);
-            l.soltar();
+            if on < 1.0 {
+                l.soltar();
+            }
         }
     }
     for i in 0..=PEDALES {
         let y = y0 + i as f32 * bh;
         let entre = i > 0 && i < PEDALES;
+        if entre && l.material.is_some() {
+            continue;
+        }
         let (g, tono) = if entre { (0.6, mezclar(BARRO, TINTA, 0.5)) } else { (1.6, TINTA) };
         l.franja(cx, filas(y - g, y + g, 1).map(|y| (y, radio(y))), tono);
         if entre {
@@ -977,10 +1077,7 @@ fn anfora(
         let x = cx - pie + (i as f32 + 0.5) * ancho_diente;
         l.convexo(&[(x - ancho_diente * 0.42, y1), (x, y1 - dientes + 3.0), (x + ancho_diente * 0.42, y1)], TINTA);
     }
-    let silueta: Vec<Punto> = filas(y0, y1, 90)
-        .map(|y| (cx + radio(y), y))
-        .chain(filas(y1, y0, 90).map(|y| (cx - radio(y), y)))
-        .collect();
+    let silueta: Vec<Punto> = filas(y0, y1, 90).map(|y| (cx + radio(y), y)).chain(filas(y1, y0, 90).map(|y| (cx - radio(y), y))).collect();
     l.contorno(&silueta, 2.6, TINTA);
     let labio = medio * 0.57;
     l.moldura(cx, &[(y0 - 11.0, labio), (y0 - 7.0, labio + 1.5), (y0 - 3.0, labio - 2.0), (y0 + 2.0, medio * 0.47)], TINTA);
@@ -990,21 +1087,27 @@ fn anfora(
     }
     l.moldura(cx, &[(y1 - 1.0, medio * 0.41), (y1 + 4.0, medio * 0.43), (y1 + 9.0, medio * 0.56), (y1 + 15.0, medio * 0.56)], TINTA);
 
-    if muestra > 0.01 {
-        l.alfa = muestra;
-        let mitad = bh / 2.0;
-        for y in [sy - mitad, sy + mitad] {
-            l.franja(cx, filas(y - 1.5, y + 1.5, 1).map(|y| (y, radio(y))), GRANATE);
+    let destino = gui.panel.indice(e.elegido);
+    let inicial = *e.panel_inicial.get_or_insert(destino);
+    for i in 0..PEDALES + 3 {
+        let peso = e.suaves.desde("contenido", i, (i == inicial) as u8 as f32, (i == destino) as u8 as f32, CONTROL_S);
+        if i >= PEDALES || peso <= 0.30 {
+            continue;
         }
-        l.alfa = 1.0;
+        let ancho = curva((peso - 0.30) * 1.9);
+        let inicio = y0 + i as f32 * bh;
+        for y in [inicio, inicio + bh] {
+            l.franja(cx, filas(y - 1.5, y + 1.5, 1).map(|y| (y, radio(y) * ancho)), GRANATE);
+        }
     }
 }
 
 fn interruptor(l: &mut Lienzo, e: &mut Escena, clave: &'static str, i: usize, x: f32, cy: f32, puesto: bool) -> bool {
     let r = l.zona((clave, i), x - 6.0, cy - 20.0, 64.0, 40.0, Sense::click());
-    let v = e.suaves.hacia(clave, i, if puesto { 1.0 } else { 0.0 }, CONTROL_S);
+    let presion = e.suaves.presion(&r);
+    let v = e.suaves.hacia(clave, i, (puesto ^ r.clicked()) as u8 as f32, ASIENTO_S);
     l.redonda(x, cy - 14.0, 52.0, 28.0, mezclar(Color32::from_rgb(0xb7, 0xa7, 0x8f), GRANATE, v), None);
-    l.disco(x + 14.0 + 24.0 * v, cy, 10.0, CREMA);
+    l.disco(x + 14.0 + 24.0 * v, cy, 10.0 - presion * 1.4, CREMA);
     r.clicked()
 }
 
@@ -1035,12 +1138,8 @@ fn panel_pedal(
     let valores = preset.pedales.get(&id).map_or(&vacio, |c| &c.valores);
     let tipo = musa_catalogo::tipo_actual(id, valores);
     let elegible = |clave: &str| !matches!(ajustes::opciones(id, clave), [] | ["No", "Sí"]);
-    let (listas, visibles): (Vec<_>, Vec<_>) = musa_catalogo::spec(id)
-        .params
-        .iter()
-        .enumerate()
-        .filter(|(_, s)| musa_catalogo::aplica(s, tipo))
-        .partition(|(_, s)| elegible(s.clave));
+    let (listas, visibles): (Vec<_>, Vec<_>) =
+        musa_catalogo::spec(id).params.iter().enumerate().filter(|(_, s)| musa_catalogo::aplica(s, tipo)).partition(|(_, s)| elegible(s.clave));
     let n = visibles.len();
     let columnas = if n > 4 { 3 } else { 2 };
     let filas = n.div_ceil(columnas);
@@ -1073,7 +1172,7 @@ fn panel_pedal(
             etiqueta_y = cy + 30.0;
         } else {
             nuevo = perilla(l, e, i, (cx, cy), radio, spec, actual, encendida);
-            let texto = corto(&ajustes::formato(spec, actual));
+            let texto = corto(&ajustes::formato(spec, nuevo.unwrap_or(actual)));
             let (texto, tam) = l.ajustado(&texto, celda - 6.0, 21.0, 13.0, Letra::Firme);
             l.texto(&texto, cx, cy + radio + 15.0, tam, Letra::Firme, TINTA, Align2::CENTER_CENTER);
             etiqueta_y = cy + radio + 35.0;
@@ -1088,7 +1187,11 @@ fn panel_pedal(
 }
 
 fn columnas_de(cuantas: usize) -> usize {
-    if cuantas == 4 { 2 } else { cuantas.min(3) }
+    if cuantas == 4 {
+        2
+    } else {
+        cuantas.min(3)
+    }
 }
 
 fn filas_de(cuantas: usize) -> usize {
@@ -1103,11 +1206,19 @@ fn botonera(l: &mut Lienzo, e: &mut Escena, base: usize, (x, y, w): (f32, f32, f
         let ancho = w / columnas as f32;
         let (bx, by) = (x + (i % columnas) as f32 * ancho, y + (i / columnas) as f32 * ALTO_OPCION);
         let r = l.zona(("opcion_tipo", base + i), bx, by, ancho, ALTO_OPCION, Sense::click());
-        let puesta = e.suaves.hacia("opcion_tipo", base + i, if i == elegida { 1.0 } else { 0.0 }, RESPUESTA_S);
+        let presion = e.suaves.presion(&r);
+        let puesta = (i == elegida) as u8 as f32;
         let sobre = e.suaves.hacia("opcion_sobre", base + i, if r.hovered() { 1.0 } else { 0.0 }, RESPUESTA_S);
-        l.redonda(bx + 2.0, by + 3.0, ancho - 4.0, ALTO_OPCION - 6.0, mezclar(mezclar(ARENA, ARENA_VIVA, sobre), GRANATE, puesta), None);
+        l.redonda(
+            bx + 2.0,
+            by + 3.0 + presion * 1.4,
+            ancho - 4.0,
+            ALTO_OPCION - 6.0 - presion * 1.4,
+            mezclar(mezclar(ARENA, ARENA_VIVA, sobre), GRANATE, puesta),
+            None,
+        );
         let (texto, tam) = l.ajustado(opcion, ancho - 16.0, 15.0, 10.5, Letra::Firme);
-        l.texto(&texto, bx + ancho / 2.0, by + ALTO_OPCION / 2.0, tam, Letra::Firme, mezclar(TINTA, CREMA, puesta), Align2::CENTER_CENTER);
+        l.texto(&texto, bx + ancho / 2.0, by + ALTO_OPCION / 2.0 + presion, tam, Letra::Firme, mezclar(TINTA, CREMA, puesta), Align2::CENTER_CENTER);
         if r.clicked() && i != elegida {
             nuevo = Some(i as f32);
         }
@@ -1118,6 +1229,7 @@ fn botonera(l: &mut Lienzo, e: &mut Escena, base: usize, (x, y, w): (f32, f32, f
 #[allow(clippy::too_many_arguments)]
 pub(super) fn pastilla(l: &mut Lienzo, e: &mut Escena, i: usize, (cx, cy): Punto, w: f32, opciones: &[&str], actual: f32) -> Option<f32> {
     let r = l.zona(("pastilla", i), cx - w / 2.0, cy - 19.0, w, 38.0, Sense::click());
+    let cy = cy + e.suaves.presion(&r);
     let sobre = e.suaves.hacia("pastilla", i, if r.hovered() { 1.0 } else { 0.0 }, CONTROL_S);
     l.redonda(cx - w / 2.0, cy - 19.0, w, 38.0, mezclar(ARENA, ARENA_VIVA, sobre), Some((1.4, TINTA)));
     for s in [-1.0, 1.0] {
@@ -1140,7 +1252,8 @@ pub(super) fn pastilla(l: &mut Lienzo, e: &mut Escena, i: usize, (cx, cy): Punto
 #[allow(clippy::too_many_arguments)]
 fn perilla(l: &mut Lienzo, e: &mut Escena, i: usize, (cx, cy): Punto, r: f32, spec: &ParamSpec, actual: f32, encendida: f32) -> Option<f32> {
     let zona = l.zona(("perilla", i), cx - r - 6.0, cy - r - 6.0, 2.0 * r + 12.0, 2.0 * r + 44.0, Sense::click_and_drag());
-    let sobre = e.suaves.hacia("perilla_sobre", i, if zona.hovered() || zona.dragged() { 1.0 } else { 0.0 }, CONTROL_S);
+    let presion = e.suaves.presion(&zona);
+    let sobre = e.suaves.hacia("perilla_sobre", i, (zona.hovered() || zona.dragged()) as u8 as f32, ASIENTO_S);
     let mut nuevo = None;
     if zona.drag_started() {
         e.arrastre = ajustes::posicion(spec, actual);
@@ -1152,21 +1265,45 @@ fn perilla(l: &mut Lienzo, e: &mut Escena, i: usize, (cx, cy): Punto, r: f32, sp
         nuevo = Some(ajustes::desde_posicion(spec, e.arrastre));
     } else if zona.double_clicked() {
         nuevo = Some(spec.defecto);
-    } else if zona.hovered() {
+    } else if zona.has_focus() && e.selector.is_none() {
+        l.ui.memory_mut(|m| m.set_focus_lock_filter(zona.id, egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() }));
+        let pasos = l.ui.input_mut(|entrada| {
+            let mut paso = 0;
+            for (tecla, signo) in [(Key::ArrowRight, 1), (Key::ArrowUp, 1), (Key::ArrowLeft, -1), (Key::ArrowDown, -1)] {
+                if entrada.consume_key(egui::Modifiers::NONE, tecla) {
+                    paso += signo;
+                }
+            }
+            paso
+        });
+        if pasos != 0 {
+            nuevo = Some(ajustes::redondear(spec, actual + pasos as f32 * ajustes::incremento_rueda(spec)));
+        }
+    }
+    if nuevo.is_none() && zona.hovered() {
         let rueda = l.ui.input(|i| i.raw_scroll_delta.y);
         if rueda != 0.0 {
             nuevo = Some(ajustes::redondear(spec, actual + rueda.signum() * ajustes::incremento_rueda(spec)));
         }
     }
-    let v = e.suaves.hacia("perilla", i, ajustes::posicion(spec, actual), if zona.dragged() { RESPUESTA_S * 0.5 } else { CONTROL_S });
+    let v = ajustes::posicion(spec, nuevo.unwrap_or(actual));
     let a = GIRO_DESDE + GIRO * v;
     l.arco((cx, cy), (r, r), GIRO_DESDE, GIRO_DESDE + GIRO, 5.0, LINO);
     if v > 0.004 {
         l.arco((cx, cy), (r, r), GIRO_DESDE, a, 5.0 + sobre * 1.5, mezclar(APAGADO, GRANATE, encendida));
     }
-    l.disco(cx, cy, r * (0.68 + sobre * 0.03), mezclar(Color32::from_rgb(0x6d, 0x5b, 0x4d), TINTA, encendida));
+    l.disco(cx, cy, r * (0.68 + sobre * 0.03 - presion * 0.035), mezclar(Color32::from_rgb(0x6d, 0x5b, 0x4d), TINTA, encendida));
+    if let Some(m) = &l.material {
+        let radio = r * (0.68 + sobre * 0.03 - presion * 0.035);
+        l.retrato(&m.torno, cx, cy, radio, a);
+        l.arco((cx, cy), (radio - 1.5, radio - 1.5), 3.25, 5.47, 1.2, BARRO.gamma_multiply(0.23));
+        l.aro(cx, cy, radio - 3.0, 0.9, Color32::BLACK.gamma_multiply(0.46));
+    }
     let (s, c) = a.sin_cos();
-    l.trazo(&[(cx + c * r * 0.16, cy + s * r * 0.16), (cx + c * r * 0.6, cy + s * r * 0.6)], 4.0, BARRO);
+    let marca = [(cx + c * r * 0.16, cy + s * r * 0.16), (cx + c * r * 0.6, cy + s * r * 0.6)];
+    l.trazo(&marca, 5.6, Color32::from_rgb(20, 12, 10));
+    l.trazo(&marca, 3.5, BARRO);
+    l.linea(&marca, 0.95, TIERRA);
     l.linea(&[(cx + c * r * 0.72, cy + s * r * 0.72), (cx + c * r * 0.87, cy + s * r * 0.87)], 3.0, TINTA);
     nuevo
 }

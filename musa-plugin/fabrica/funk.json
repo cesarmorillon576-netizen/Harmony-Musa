@@ -1,0 +1,114 @@
+{
+  "version": 2,
+  "id": "fabrica-funk",
+  "nombre": "Funk de banqueta",
+  "descripcion": "Limpio con ataque y un phaser lento",
+  "peticion_original": "",
+  "creado": "2026-01-01T00:00:01Z",
+  "pedales": {
+    "puerta": {
+      "activo": true,
+      "valores": {
+        "umbral_db": -62,
+        "release_ms": 90,
+        "antisiseo": 0.3
+      }
+    },
+    "octavador": {
+      "activo": false,
+      "valores": {
+        "tipo": 0,
+        "intervalo_1": -12,
+        "nivel_1": 0.7,
+        "intervalo_2": 12,
+        "nivel_2": 0,
+        "directo": 1
+      }
+    },
+    "overdrive": {
+      "activo": false,
+      "valores": {
+        "ganancia_db": 18,
+        "tono": 0.5,
+        "mezcla": 1,
+        "modo": 1,
+        "graves_db": 0,
+        "medios_db": 0,
+        "nivel_db": 0
+      }
+    },
+    "compresor": {
+      "activo": true,
+      "valores": {
+        "umbral_db": -26,
+        "ratio": 4.5,
+        "ataque_ms": 14,
+        "release_ms": 90,
+        "ganancia_db": 5
+      }
+    },
+    "eq": {
+      "activo": true,
+      "valores": {
+        "graves_db": -2,
+        "medios_db": -1.5,
+        "agudos_db": 2.5
+      }
+    },
+    "chorus": {
+      "activo": false,
+      "valores": {
+        "velocidad_hz": 0.8,
+        "profundidad": 0.5,
+        "mezcla": 0.5
+      }
+    },
+    "flanger": {
+      "activo": false,
+      "valores": {
+        "velocidad_hz": 0.3,
+        "profundidad": 0.7,
+        "realimentacion": 0.5,
+        "mezcla": 0.5
+      }
+    },
+    "phaser": {
+      "activo": true,
+      "valores": {
+        "velocidad_hz": 0.45,
+        "profundidad": 0.55,
+        "realimentacion": 0.25,
+        "mezcla": 0.33
+      }
+    },
+    "tremolo": {
+      "activo": false,
+      "valores": {
+        "velocidad_hz": 5,
+        "profundidad": 0.6,
+        "forma": 0
+      }
+    },
+    "delay": {
+      "activo": false,
+      "valores": {
+        "tipo": 0,
+        "tiempo_ms": 350,
+        "realimentacion": 0.4,
+        "mezcla": 0.35,
+        "ping_pong": 0
+      }
+    },
+    "reverb": {
+      "activo": true,
+      "valores": {
+        "tipo": 1,
+        "tamano": 0.25,
+        "amortiguacion": 0.5,
+        "mezcla": 0.09,
+        "brillo": 0.5
+      }
+    }
+  },
+  "gabinete": "brillante"
+}

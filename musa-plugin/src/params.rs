@@ -67,6 +67,13 @@ pub struct MusaParams {
     pub modo_reverb: EnumParam<Modo>,
 }
 
+fn entrada_inicial() -> f32 {
+    if cfg!(test) {
+        return 0.0;
+    }
+    crate::solo::AjustesSolo::leer().map_or(0.0, |a| a.entrada_db.clamp(0.0, 40.0))
+}
+
 impl Default for MusaParams {
     fn default() -> Self {
         let modo = |nombre: &str| EnumParam::new(nombre, Modo::SegunPreset);
@@ -93,7 +100,7 @@ impl Default for MusaParams {
             })),
             entrada: FloatParam::new(
                 "Entrada",
-                0.0,
+                entrada_inicial(),
                 FloatRange::Linear {
                     min: 0.0,
                     max: 40.0,

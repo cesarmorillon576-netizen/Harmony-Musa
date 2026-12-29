@@ -231,6 +231,7 @@ fn los_apagados_no_se_mueven() {
     let mut presets = presets_de_prueba();
     presets[0].pedales.get_mut(&PedalId::Eq).unwrap().activo = true;
     let mut t = Taller::nuevo(presets, Vec2::new(1_100.0, 700.0));
+    t.esperar_mapas();
     let golpes = |s: f32| 0.6 * (-4.0 * (s % 0.5)).exp();
     let franja = |t: &mut Taller, k: usize| {
         let (cx, cy) = t.franja(k);
@@ -324,9 +325,16 @@ fn retratos() {
     let grabacion = std::env::var("MUSA_WAV").unwrap();
     let bytes = std::fs::read(grabacion).unwrap();
     let senal: Vec<f32> = bytes[44..].chunks_exact(4).map(|c| f32::from(i16::from_le_bytes([c[2], c[3]])) / 32_768.0).collect();
-    let presets: Vec<Preset> = musa_catalogo::listar_presets(&dir_presets()).into_iter().map(|(_, p)| p).collect();
-    let jungla = presets.iter().position(|p| p.nombre == "Jungla").unwrap_or(0);
+    let mut presets: Vec<Preset> = musa_catalogo::listar_presets(&dir_presets()).into_iter().map(|(_, p)| p).collect();
+    let tren = presets.iter().position(|p| p.nombre == "Tren Loco").unwrap_or(0);
     let neon = presets.iter().position(|p| p.nombre.starts_with("Ne")).unwrap_or(1);
+    let nombres = [
+        "Limpio", "Blues", "Surf", "Funk", "Jazz", "Crunch", "Rock clásico", "Bajo", "Ambiente", "Balada", "Reggae", "Fuzz", "Metal", "Shimmer",
+    ];
+    for (p, nombre) in presets.iter_mut().zip(nombres.iter().cycle()) {
+        p.nombre = nombre.to_string();
+    }
+    presets[tren].nombre = "Solo ochentero".into();
     let tamano = |v: &str| std::env::var(v).ok().and_then(|s| s.parse().ok());
     let mut t = Taller::nuevo(presets.clone(), Vec2::new(tamano("MUSA_W").unwrap_or(1_366.0), tamano("MUSA_H").unwrap_or(716.0)));
     t.gui.rutas = iconos::rutas_por_id(&dir_presets());
@@ -336,7 +344,7 @@ fn retratos() {
         }
     }
     t.estado.frecuencia.store(48_000.0, Ordering::Relaxed);
-    t.vigente = Some(jungla);
+    t.vigente = Some(tren);
     t.gui.escena = Escena::default();
     let (mut cadena, mut aplicador) = (Cadena::completa(), Aplicador::default());
     cadena.preparar(48_000.0, 800);
@@ -353,6 +361,8 @@ fn retratos() {
             t.cuadro(800.0 / 48_000.0);
         }
     };
+    t.cuadro(0.0);
+    t.esperar_mapas();
     tocar(&mut t, 48_000 * 8, 100);
     t.retratar("/tmp/musa-r1.png");
     t.vigente = Some(neon);
@@ -677,7 +687,7 @@ fn gabinetes_capturan_el_teclado_y_el_clic_exterior() {
     assert!(t.gui.escena.selector.is_none() && t.gui.panel == Panel::Pedal);
     for vigente in [Some(1), None] {
         t.boton_gabinete();
-        assert!(t.gui.escena.selector.is_some());
+        assert!(t.gui.escena.selector.is_some(), "Al cambiar a {vigente:?}");
         t.vigente = vigente;
         t.cuadro(0.016);
         assert!(t.gui.escena.selector.is_none());
@@ -694,6 +704,207 @@ fn retratos_de_gabinetes() {
             let p = t.zona_gabinete(g.nombre()).center();
             t.clic(p.x, p.y);
             t.retratar(&format!("/tmp/anim/gab-{w}x{h}-{g:?}.png"));
+        }
+    }
+}
+
+fn modelo(w: u32, h: u32) -> Taller {
+    let nombres = ["Funk", "Jazz", "Crunch", "Rock clásico", "Bajo", "Ambiente", "Solo ochentero", "Reggae", "Fuzz", "Metal", "Shimmer", "Limpio", "Blues"];
+    let mut presets = nombres.map(|n| musa_catalogo::preset_nuevo(n.into(), n.into(), "2026".into()));
+    let solo = &mut presets[6];
+    solo.gabinete = Gabinete::Brillante;
+    for k in [2, 3, 4, 6, 9, 10] {
+        solo.pedales.get_mut(&ORDEN_CADENA[k]).unwrap().activo = true;
+    }
+    let valores = &mut solo.pedales.get_mut(&PedalId::Overdrive).unwrap().valores;
+    for (clave, valor) in [("ganancia_db", 30.0), ("tono", 0.55), ("modo", 5.0), ("medios_db", 4.0)] {
+        valores.insert(clave.into(), valor);
+    }
+
+    let mut t = Taller::nuevo(presets.into(), Vec2::new(w as f32, h as f32));
+
+    t.vigente = Some(6);
+    t.gui.escena = Escena::default();
+    for nombre in nombres {
+        let imagen = iconos::dibujar(nombre);
+        let lado = imagen.width() as usize;
+        let mapa = egui::ColorImage::from_rgb([lado, lado], imagen.as_raw());
+        t.gui.iconos.insert(nombre.into(), t.ctx.load_texture(nombre, mapa, egui::TextureOptions::LINEAR));
+    }
+    t.cuadro(0.016);
+
+    simular(&mut t, |_| 0.82, false, 0.0, 0.35);
+    t
+}
+
+impl Taller {
+    fn esperar_mapas(&mut self) {
+        let inicio = Instant::now();
+        while self.gui.texturas.trabajando() {
+            assert!(inicio.elapsed() < Duration::from_secs(30));
+            std::thread::sleep(Duration::from_millis(5));
+            self.cuadro(0.0);
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn muestra() {
+    std::fs::create_dir_all("/tmp/musa-muestra").unwrap();
+    let mut t = modelo(1366, 716);
+    for (w, h) in [(1366, 716), (840, 600), (2560, 1440)] {
+        t.tamano = Vec2::new(w as f32, h as f32);
+        t.cuadro(0.0);
+        t.esperar_mapas();
+        let nombre = if w == 1366 { "despues".to_owned() } else { format!("{w}x{h}") };
+        t.retratar(&format!("/tmp/musa-muestra/{nombre}.png"));
+        let m = t.gui.texturas.listo.as_ref().unwrap();
+        let bytes = [&m.papel, &m.teatro[0], &m.teatro[1], &m.barro, &m.barniz, &m.torno].iter().map(|t| t.byte_size()).sum::<usize>();
+        let mut coste = [vec![], vec![]];
+        for i in 0..240 {
+            t.gui.texturas.plano = i % 2 == 0;
+            let inicio = Instant::now();
+            let salida = t.cuadro(1.0 / 60.0);
+            t.ctx.tessellate(salida.shapes, 1.0);
+            coste[i % 2].push(inicio.elapsed().as_secs_f64() * 1000.0);
+        }
+        let [plano, con] = coste.map(|mut v| {
+            v.sort_by(f64::total_cmp);
+            v[v.len() / 2]
+        });
+        println!("{w}x{h} {bytes} bytes. Mediana plana {plano:.3} ms, texturas {con:.3} ms, diferencia {:.3} ms", con - plano);
+    }
+}
+
+#[test]
+fn relevo_sin_textos_encimados() {
+    let mut t = Taller::nuevo(presets_de_prueba(), Vec2::new(1100.0, 700.0));
+    for n in 0..45 {
+        if [0, 2, 8, 10, 21].contains(&n) {
+            t.gui.escena.elegido = if t.gui.escena.elegido == 2 { 9 } else { 2 };
+            t.vigente = Some((t.vigente.unwrap() + 1) % 3);
+        }
+        let cuadro = t.cuadro(1.0 / 60.0);
+        let mut panel = Vec::new();
+        let mut titulo = Vec::new();
+        for forma in &cuadro.shapes {
+            if let egui::Shape::Text(t) = &forma.shape {
+                if t.pos.x >= 750.0 && (190.0..230.0).contains(&t.pos.y) {
+                    panel.push(t.galley.text());
+                }
+                if t.pos.x >= 140.0 && t.pos.x < 220.0 && (60.0..110.0).contains(&t.pos.y) {
+                    titulo.push(t.galley.text());
+                }
+            }
+        }
+        assert!(panel.len() <= 1 && titulo.len() <= 1, "{n} {panel:?} {titulo:?}");
+        if n >= 30 {
+            assert_eq!(panel, ["Delay"]);
+            assert_eq!(titulo, ["Tres"]);
+        }
+    }
+}
+
+#[test]
+fn pincelada_reversible() {
+    let mut t = Taller::nuevo(presets_de_prueba(), Vec2::new(1100.0, 700.0));
+    let mut pintar = |activo| {
+        t.params.presets.write().unwrap()[0].pedales.get_mut(&PedalId::Chorus).unwrap().activo = activo;
+        t.cuadro(1.0 / 60.0);
+        t.gui.escena.suaves.valor("franja", 5)
+    };
+    let ida: Vec<_> = (0..7).map(|_| pintar(true)).collect();
+    assert!(ida[0] > 0.0 && ida[6] < 1.0);
+    for valor in ida[..6].iter().rev() {
+        assert!((pintar(false) - valor).abs() < 1e-5);
+    }
+    for activo in [true, false] {
+        let mut v = 0.0;
+        for _ in 0..12 {
+            v = pintar(activo);
+        }
+        assert_eq!(v, activo as u8 as f32);
+    }
+}
+
+#[test]
+fn foco_de_teclado_y_paso_de_perilla() {
+    let mut t = Taller::nuevo(presets_de_prueba(), Vec2::new(1100.0, 700.0));
+    t.esperar_mapas();
+    let valor = |t: &Taller| t.params.presets.read().unwrap()[0].pedales[&PedalId::Overdrive].valores["ganancia_db"];
+    let previo = valor(&t);
+    for _ in 0..60 {
+        t.tecla(egui::Key::Tab);
+        let Some(r) = t.ctx.memory(|m| m.focused()).and_then(|id| t.ctx.read_response(id)) else { continue };
+        if r.rect.center().x < 750.0 || r.rect.top() < 315.0 {
+            continue;
+        }
+        let id = r.id;
+        let foto = t.revelar();
+        t.tecla(egui::Key::ArrowUp);
+        assert_eq!(valor(&t), previo + 0.5);
+        assert_eq!(t.ctx.memory(|m| m.focused()), Some(id));
+        t.tecla(egui::Key::ArrowLeft);
+        assert_eq!(valor(&t), previo);
+        t.eventos.push(Event::PointerMoved(Pos2::new(1.0, 1.0)));
+        let sin = t.revelar();
+        let mut distintos = 0;
+        for y in r.rect.top() as usize..r.rect.bottom() as usize {
+            for x in r.rect.left() as usize..r.rect.right() as usize {
+                let k = (y * 1100 + x) * 3;
+                distintos += usize::from(foto[k..k + 3] != sin[k..k + 3]);
+            }
+        }
+        assert!(distintos > 50);
+        return;
+    }
+    panic!("Tab no alcanzó la perilla");
+}
+
+#[test]
+#[ignore]
+fn secuencias() {
+    let mut t = modelo(1366, 716);
+    t.esperar_mapas();
+    publicar(&t.estado, 0.0, false);
+    t.cuadro(0.5);
+    for (nombre, n) in [("pedal", 15), ("barniz", 32), ("giro", 32)] {
+        let carpeta = format!("/tmp/musa-muestra/{nombre}");
+        std::fs::create_dir_all(&carpeta).unwrap();
+        t.gui.escena.elegido = if nombre == "barniz" { 5 } else { 2 };
+        t.eventos.push(Event::PointerGone);
+        t.cuadro(1.0);
+        t.cuadro(0.01);
+        for i in 0..n {
+            let pos = match nombre {
+                "pedal" => Pos2::new(656.0, 611.0),
+                "barniz" => Pos2::new(656.0, 445.0),
+                _ => Pos2::new(1009.0, 386.0 + (i - 2).clamp(0, 12) as f32 * 7.0),
+            };
+            t.eventos.push(Event::PointerMoved(pos));
+            let fin = if nombre == "giro" { 15 } else { 2 };
+            if i == 1 || i == fin || (nombre == "barniz" && (i == 17 || i == 18)) {
+                t.eventos.push(Event::PointerButton { pos, button: PointerButton::Primary, pressed: i == 1 || i == 17, modifiers: Modifiers::NONE });
+            }
+            if nombre == "giro" && i == 17 {
+                t.vigente = Some(7);
+            }
+            t.cuadro(1.0 / 60.0);
+            if nombre == "pedal" && i == 4 {
+                assert_eq!(t.gui.escena.elegido, 9);
+            }
+            if nombre == "barniz" && [7, 26].contains(&i) {
+                assert_eq!(t.params.presets.read().unwrap()[6].pedales[&PedalId::Chorus].activo, i == 7);
+            }
+            if nombre == "giro" && i == 16 {
+                assert!(t.params.presets.read().unwrap()[6].pedales[&PedalId::Overdrive].valores["ganancia_db"] < 20.0);
+            }
+            let ruta = format!("{carpeta}/{i:03}.png");
+            if std::env::var("MUSA_TOMA").is_ok_and(|toma| !ruta.contains(&toma)) {
+                continue;
+            }
+            t.retratar(&ruta);
         }
     }
 }

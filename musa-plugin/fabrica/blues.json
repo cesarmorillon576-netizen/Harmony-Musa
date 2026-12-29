@@ -1,0 +1,114 @@
+{
+  "version": 2,
+  "id": "fabrica-blues",
+  "nombre": "Blues de medianoche",
+  "descripcion": "Overdrive suave con reverb de resorte",
+  "peticion_original": "",
+  "creado": "2026-01-01T00:00:00Z",
+  "pedales": {
+    "puerta": {
+      "activo": true,
+      "valores": {
+        "umbral_db": -68,
+        "release_ms": 250,
+        "antisiseo": 0.3
+      }
+    },
+    "octavador": {
+      "activo": false,
+      "valores": {
+        "tipo": 0,
+        "intervalo_1": -12,
+        "nivel_1": 0.7,
+        "intervalo_2": 12,
+        "nivel_2": 0,
+        "directo": 1
+      }
+    },
+    "overdrive": {
+      "activo": true,
+      "valores": {
+        "ganancia_db": 16,
+        "tono": 0.42,
+        "mezcla": 1,
+        "modo": 1,
+        "graves_db": 0,
+        "medios_db": 3,
+        "nivel_db": 0
+      }
+    },
+    "compresor": {
+      "activo": true,
+      "valores": {
+        "umbral_db": -22,
+        "ratio": 2.5,
+        "ataque_ms": 30,
+        "release_ms": 200,
+        "ganancia_db": 2
+      }
+    },
+    "eq": {
+      "activo": false,
+      "valores": {
+        "graves_db": 0,
+        "medios_db": 0,
+        "agudos_db": 0
+      }
+    },
+    "chorus": {
+      "activo": false,
+      "valores": {
+        "velocidad_hz": 0.8,
+        "profundidad": 0.5,
+        "mezcla": 0.5
+      }
+    },
+    "flanger": {
+      "activo": false,
+      "valores": {
+        "velocidad_hz": 0.3,
+        "profundidad": 0.7,
+        "realimentacion": 0.5,
+        "mezcla": 0.5
+      }
+    },
+    "phaser": {
+      "activo": false,
+      "valores": {
+        "velocidad_hz": 0.5,
+        "profundidad": 0.7,
+        "realimentacion": 0.4,
+        "mezcla": 0.5
+      }
+    },
+    "tremolo": {
+      "activo": false,
+      "valores": {
+        "velocidad_hz": 5,
+        "profundidad": 0.6,
+        "forma": 0
+      }
+    },
+    "delay": {
+      "activo": false,
+      "valores": {
+        "tipo": 0,
+        "tiempo_ms": 350,
+        "realimentacion": 0.4,
+        "mezcla": 0.35,
+        "ping_pong": 0
+      }
+    },
+    "reverb": {
+      "activo": true,
+      "valores": {
+        "tipo": 2,
+        "tamano": 0.4,
+        "amortiguacion": 0.5,
+        "mezcla": 0.2,
+        "brillo": 0.5
+      }
+    }
+  },
+  "gabinete": "abierto"
+}

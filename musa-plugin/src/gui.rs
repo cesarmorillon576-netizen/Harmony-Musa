@@ -24,6 +24,7 @@ mod gabinetes;
 mod lienzo;
 mod oraculo;
 mod publico;
+mod texturas;
 #[cfg(test)]
 mod retrato;
 
@@ -34,6 +35,7 @@ pub const ALTO: u32 = 700;
 
 #[derive(Default)]
 struct EstadoGui {
+    texturas: texturas::Horno,
     rutas: HashMap<String, PathBuf>,
     iconos: HashMap<String, TextureHandle>,
     recalibrar: BTreeMap<String, Instant>,
@@ -176,8 +178,8 @@ fn solo_elegir(gui: &mut EstadoGui, captura: bool, d: crate::solo::Dispositivo) 
 }
 
 impl EstadoGui {
-    fn recargar(&mut self, params: &MusaParams, estado: &Estado) {
-        recargar_presets(params);
+    fn recargar(&mut self, params: &MusaParams, estado: &Estado, manda_el_disco: bool) {
+        recargar_presets(params, manda_el_disco);
         estado.recargas.fetch_add(1, Ordering::Release);
         crate::nuevo::completar_iconos(&dir_presets());
         self.rutas = iconos::rutas_por_id(&dir_presets());
@@ -191,9 +193,10 @@ impl EstadoGui {
 
     fn abrir(&mut self, params: &MusaParams, estado: &Estado) {
         self.iconos.clear();
+        self.texturas = texturas::Horno::default();
         self.oraculo.ajustes = AjustesOraculo::leer();
         if self.sin_guardar.is_empty() {
-            self.recargar(params, estado);
+            self.recargar(params, estado, false);
         } else {
             self.traer_iconos();
         }
@@ -202,7 +205,7 @@ impl EstadoGui {
     fn recargar_y_volver(&mut self, params: &MusaParams, estado: &Estado, setter: &ParamSetter) {
         let indice = params.preset.value();
         let id = params.presets.read().ok().and_then(|p| p.get(indice.max(0) as usize).map(|p| p.id.clone()));
-        self.recargar(params, estado);
+        self.recargar(params, estado, true);
         let nuevo = params.presets.read().ok().and_then(|p| reencontrar(&p, id.as_deref(), indice));
         if let Some(nuevo) = nuevo.filter(|n| *n != indice) {
             fijar_preset(params, setter, nuevo);
@@ -218,14 +221,13 @@ impl EstadoGui {
             .rutas
             .get(&preset.id)
             .and_then(|ruta| ruta.parent().map(Path::to_path_buf))
+            .filter(|carpeta| !musa_catalogo::es_ajena(carpeta, preset))
         {
             return carpeta;
         }
         let base = musa_catalogo::slug(&preset.nombre);
         let carpeta = dir_presets().join(&base);
-        let ajena = musa_catalogo::leer_preset(&carpeta.join("preset.json"))
-            .is_ok_and(|otro| otro.id != preset.id);
-        if ajena {
+        if musa_catalogo::es_ajena(&carpeta, preset) {
             let sufijo: String = preset.id.chars().take(8).collect();
             dir_presets().join(format!("{base}-{sufijo}"))
         } else {
@@ -284,7 +286,7 @@ fn crear_preset(gui: &mut EstadoGui, params: &MusaParams, estado: &Estado, sette
             false
         }
         Ok((_, nuevo)) => {
-            gui.recargar(params, estado);
+            gui.recargar(params, estado, false);
             let indice = params.presets.read().ok().and_then(|lista| lista.iter().position(|p| p.id == nuevo.id));
             if let Some(indice) = indice {
                 fijar_preset(params, setter, indice as i32);

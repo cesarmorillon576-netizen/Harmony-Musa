@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use nih_plug_egui::egui::{
-    self, epaint::Mesh, epaint::Vertex, Align2, Color32, Context, CornerRadius, FontData, FontDefinitions,
-    FontFamily, FontId, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, TextureHandle, Ui, Vec2,
+    self, epaint::Mesh, epaint::Vertex, Align2, Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Painter, Pos2, Rect, Response,
+    Sense, Shape, Stroke, StrokeKind, TextureHandle, Ui, Vec2,
 };
 
 pub const MARFIL: Color32 = Color32::from_rgb(0xf3, 0xee, 0xe1);
@@ -16,6 +16,7 @@ pub const GRANATE: Color32 = Color32::from_rgb(0x7c, 0x2b, 0x36);
 pub const CREMA: Color32 = Color32::from_rgb(0xf8, 0xec, 0xd8);
 pub const BARRO: Color32 = Color32::from_rgb(0xdb, 0xa6, 0x6c);
 pub const TIERRA: Color32 = Color32::from_rgb(0x6f, 0x45, 0x26);
+pub const LETRA_BARRO: Color32 = Color32::from_rgb(0x45, 0x27, 0x14);
 pub const APAGADO: Color32 = Color32::from_rgb(0x8d, 0x7a, 0x69);
 
 pub type Punto = (f32, f32);
@@ -61,6 +62,27 @@ impl Suaves {
         *valor
     }
 
+    pub fn paso(&mut self, clave: &'static str, i: usize, meta: bool, duracion: f32) -> f32 {
+        let destino = meta as u8 as f32;
+        let (v, _) = self.valores.entry((clave, i)).or_insert((destino, 0.0));
+        *v = (*v + (2.0 * destino - 1.0) * self.dt / duracion).clamp(0.0, 1.0);
+        *v
+    }
+
+    pub fn relevo(&mut self, clave: &'static str, distinto: bool) -> (bool, f32) {
+        let (v, _) = self.valores.entry((clave, 0)).or_insert((1.0, 0.0));
+        *v += self.dt / 0.068 * if distinto { -1.0 } else { 1.0 };
+        let cambia = *v <= 0.0 && distinto;
+        *v = v.abs().min(1.0);
+        (cambia, curva(*v))
+    }
+
+    pub fn presion(&mut self, r: &Response) -> f32 {
+        let (v, _) = self.valores.entry(("presion", r.id.value() as usize)).or_default();
+        *v = if r.is_pointer_button_down_on() || r.clicked() { 1.0 } else { (*v - self.dt / 0.095).max(0.0) };
+        curva(*v)
+    }
+
     pub fn valor(&self, clave: &'static str, i: usize) -> f32 {
         self.valores.get(&(clave, i)).map_or(0.0, |v| v.0)
     }
@@ -79,10 +101,7 @@ fn familia_titulo() -> FontFamily {
 
 pub fn instalar_letras(ctx: &Context) {
     let mut fuentes = FontDefinitions::default();
-    fuentes.font_data.insert(
-        "marcellus".into(),
-        Arc::new(FontData::from_static(include_bytes!("../../fuentes/Marcellus-Regular.ttf"))),
-    );
+    fuentes.font_data.insert("marcellus".into(), Arc::new(FontData::from_static(include_bytes!("../../fuentes/Marcellus-Regular.ttf"))));
     let respaldo = fuentes.families[&FontFamily::Proportional].clone();
     let mut titulo = vec!["marcellus".to_string()];
     titulo.extend(respaldo);
@@ -93,6 +112,7 @@ pub fn instalar_letras(ctx: &Context) {
 
 pub struct Lienzo<'a> {
     pub ui: &'a mut Ui,
+    pub material: Option<super::texturas::Material>,
     pub z: f32,
     origen: Pos2,
     recorte: Vec<Rect>,
@@ -107,17 +127,7 @@ impl<'a> Lienzo<'a> {
     pub fn nuevo(ui: &'a mut Ui, z: f32) -> Self {
         let pintor = ui.painter().clone();
         let origen = ui.max_rect().min;
-        Self {
-            ui,
-            z,
-            origen,
-            recorte: Vec::new(),
-            pintor,
-            alfa: 1.0,
-            opacidad: 1.0,
-            inactivo: false,
-            fluido: false,
-        }
+        Self { ui, material: None, z, origen, recorte: Vec::new(), pintor, alfa: 1.0, opacidad: 1.0, inactivo: false, fluido: false }
     }
 
     pub fn punto(&self, (x, y): Punto) -> Pos2 {
@@ -189,8 +199,7 @@ impl<'a> Lienzo<'a> {
     }
 
     pub fn aro(&self, x: f32, y: f32, r: f32, grosor: f32, color: Color32) {
-        self.pintor
-            .circle_stroke(self.punto((x, y)), r.max(0.0) * self.z, Stroke::new(grosor * self.z, self.tinta(color)));
+        self.pintor.circle_stroke(self.punto((x, y)), r.max(0.0) * self.z, Stroke::new(grosor * self.z, self.tinta(color)));
     }
 
     pub fn arco(&self, centro: Punto, radios: Punto, desde: f32, hasta: f32, grosor: f32, color: Color32) {
@@ -223,11 +232,7 @@ impl<'a> Lienzo<'a> {
 
     pub fn moldura(&self, cx: f32, filas: &[(f32, f32)], color: Color32) {
         self.franja(cx, filas.iter().copied(), color);
-        let puntos: Vec<Punto> = filas
-            .iter()
-            .map(|(y, m)| (cx + m, *y))
-            .chain(filas.iter().rev().map(|(y, m)| (cx - m, *y)))
-            .collect();
+        let puntos: Vec<Punto> = filas.iter().map(|(y, m)| (cx + m, *y)).chain(filas.iter().rev().map(|(y, m)| (cx - m, *y))).collect();
         self.contorno(&puntos, 1.0, color);
     }
 
@@ -237,6 +242,24 @@ impl<'a> Lienzo<'a> {
         for (n, (y, medio)) in filas.enumerate() {
             malla.colored_vertex(self.punto((cx - medio, y)), color);
             malla.colored_vertex(self.punto((cx + medio, y)), color);
+            if n > 0 {
+                let i = n as u32 * 2;
+                malla.add_triangle(i - 2, i - 1, i);
+                malla.add_triangle(i - 1, i, i + 1);
+            }
+        }
+        self.pintor.add(malla);
+    }
+
+    pub fn esmalte(&self, textura: Option<&TextureHandle>, rect: Rect, filas: impl Iterator<Item = (f32, f32, f32)>) {
+        let mut malla = Mesh::with_texture(textura.map(TextureHandle::id).unwrap_or_default());
+        for (n, (y, a, b)) in filas.enumerate() {
+            for x in [a, b] {
+                let pos = self.punto((x, y));
+                let (uv, color) =
+                    if textura.is_some() { (((pos - rect.min) / rect.size()).to_pos2(), Color32::WHITE) } else { (egui::epaint::WHITE_UV, TINTA) };
+                malla.vertices.push(Vertex { pos, uv, color: self.tinta(color) });
+            }
             if n > 0 {
                 let i = n as u32 * 2;
                 malla.add_triangle(i - 2, i - 1, i);
@@ -278,11 +301,7 @@ impl<'a> Lienzo<'a> {
     pub fn retrato(&self, textura: &TextureHandle, x: f32, y: f32, r: f32, giro: f32) {
         let color = self.tinta(Color32::WHITE);
         let mut malla = Mesh::with_texture(textura.id());
-        let vertice = |p: Punto, uv: (f32, f32)| Vertex {
-            pos: self.punto(p),
-            uv: Pos2::new(uv.0, uv.1),
-            color,
-        };
+        let vertice = |p: Punto, uv: (f32, f32)| Vertex { pos: self.punto(p), uv: Pos2::new(uv.0, uv.1), color };
         malla.vertices.push(vertice((x, y), (0.5, 0.5)));
         let lados = 48u32;
         for i in 0..=lados {
@@ -303,11 +322,7 @@ impl<'a> Lienzo<'a> {
     }
 
     pub fn ancho(&self, texto: &str, tamano: f32, letra: Letra) -> f32 {
-        self.pintor
-            .layout_no_wrap(texto.to_string(), self.fuente(tamano, letra), Color32::WHITE)
-            .size()
-            .x
-            / self.z
+        self.pintor.layout_no_wrap(texto.to_string(), self.fuente(tamano, letra), Color32::WHITE).size().x / self.z
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -339,6 +354,24 @@ impl<'a> Lienzo<'a> {
             corto.pop();
         }
         (format!("{}…", corto.trim_end()), menor)
+    }
+
+    pub fn foco(&self) {
+        let Some(r) = self.ui.memory(|m| m.focused()).and_then(|id| self.ui.ctx().read_response(id)) else { return };
+        if r.layer_id != self.ui.layer_id() || !r.rect.is_positive() {
+            return;
+        }
+        let marco = r.rect.shrink(2.0 * self.z);
+        for a in [-1.0, 1.0] {
+            for b in [-1.0, 1.0] {
+                let punta = marco.center() + marco.size() * Vec2::new(a, b) * 0.5;
+                let d = (9.0 * self.z).min(marco.height() * 0.38);
+                for (grosor, color) in [(4.0, CREMA), (2.0, GRANATE)] {
+                    self.pintor
+                        .add(Shape::line(vec![punta - Vec2::new(a * d, 0.0), punta, punta - Vec2::new(0.0, b * d)], Stroke::new(grosor * self.z, color)));
+                }
+            }
+        }
     }
 
     pub fn zona(&mut self, clave: impl std::hash::Hash, x: f32, y: f32, w: f32, h: f32, sentido: Sense) -> Response {

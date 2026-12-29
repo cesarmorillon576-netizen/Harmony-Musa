@@ -256,7 +256,7 @@ fn esquema_pide_decidir_cada_pedal() {
 fn el_nombre_libre_agrega_numero_si_ya_existe() {
     let uno = preset_nuevo("Mi sonido".into(), "a".into(), "2026-12-13".into());
     assert_eq!(nombre_libre("Mi sonido", &[]), "Mi sonido");
-    assert_eq!(nombre_libre("Mi sonido", &[uno.clone()]), "Mi sonido 2");
+    assert_eq!(nombre_libre("Mi sonido", std::slice::from_ref(&uno)), "Mi sonido 2");
     let dos = preset_nuevo("Mi sonido 2".into(), "b".into(), "2026-12-13".into());
     assert_eq!(nombre_libre("Mi sonido", &[uno, dos]), "Mi sonido 3");
     let mayusculas = preset_nuevo("MI SONIDO".into(), "c".into(), "2026-12-13".into());
@@ -358,4 +358,37 @@ fn el_gabinete_viaja_con_el_preset() {
         assert_eq!(serde_json::from_str::<Gabinete>(&texto).unwrap(), g);
         assert_eq!(g.es_bajo(), texto.starts_with("\"bajo"));
     }
+}
+
+#[test]
+fn carpetas_copiadas_no_comparten_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let preset = musa_catalogo::preset_nuevo("Nube".into(), "abc".into(), "2026".into());
+    for carpeta in ["nube", "nube-copia"] {
+        musa_catalogo::escribir_preset_atomico(&dir.path().join(carpeta), &preset).unwrap();
+    }
+    let lista = musa_catalogo::listar_presets(dir.path());
+    assert_ne!(lista[0].1.id, lista[1].1.id);
+    for (carpeta, preset) in &lista {
+        assert!(!musa_catalogo::es_ajena(carpeta, preset));
+    }
+    assert!(musa_catalogo::es_ajena(&lista[0].0, &lista[1].1));
+}
+
+#[test]
+fn un_preset_de_otra_version_no_se_pisa() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut preset = musa_catalogo::preset_nuevo("Futuro".into(), "f".into(), "2030".into());
+    preset.version = musa_catalogo::VERSION_PRESET + 1;
+    musa_catalogo::escribir_preset_atomico(dir.path(), &preset).unwrap();
+    assert!(musa_catalogo::leer_preset(&dir.path().join("preset.json")).is_err());
+    assert!(musa_catalogo::es_ajena(dir.path(), &preset));
+}
+
+#[test]
+fn nombres_que_windows_no_acepta() {
+    assert_eq!(slug("CON"), "preset-con");
+    assert_eq!(slug("com1"), "preset-com1");
+    assert_eq!(slug("Compas"), "compas");
+    assert_eq!(musa_catalogo::nombre_corto(&"ñ".repeat(500)).chars().count(), 60);
 }
