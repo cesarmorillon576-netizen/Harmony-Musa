@@ -103,6 +103,7 @@ mod tests {
     #[test]
     fn fastsd_que_muere_da_error() {
         let mut cfg = config();
+        cfg.fastsd_dir = std::env::temp_dir();
         cfg.fastsd_puerto = 18_765;
         cfg.fastsd_comando = "sh -c 'exit 1'".into();
         let r = generar_imagen(&cfg, "prueba");

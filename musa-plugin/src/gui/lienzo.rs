@@ -227,7 +227,7 @@ impl<'a> Lienzo<'a> {
             malla.add_triangle(0, i, i + 1);
         }
         self.pintor.add(malla);
-        self.pintor.add(Shape::closed_line(borde.iter().map(|p| self.punto(*p)).collect(), Stroke::new(0.8, color)));
+        self.pintor.add(Shape::closed_line(borde.iter().map(|p| self.punto(*p)).collect(), Stroke::new(0.8f32, color)));
     }
 
     pub fn moldura(&self, cx: f32, filas: &[(f32, f32)], color: Color32) {
