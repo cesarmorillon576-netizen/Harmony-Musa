@@ -124,7 +124,7 @@ impl AjustesOraculo {
         };
         elegida
             .or_else(|| locales.iter().find_map(|ia| Some(local(ia, ia.modelos.first()?))))
-            .or_else(|| self.con_clave())
+            .or_else(|| if self.fuente == Fuente::Auto { self.con_clave() } else { None })
     }
 }
 
@@ -525,6 +525,8 @@ mod tests {
         a.fuente = Fuente::Local { programa: "Ollama".into(), modelo: "borrado".into() };
         assert_eq!(a.conexion(&locales).unwrap().modelo, "a");
         (a.clave, a.modelo) = ("k".into(), "m".into());
+        assert!(a.conexion(&[]).is_none());
+        a.fuente = Fuente::Auto;
         assert_eq!(a.conexion(&[]).unwrap().url, SERVICIOS[0].1);
         a.fuente = Fuente::Clave;
         assert_eq!(a.conexion(&locales).unwrap().modelo, "m");

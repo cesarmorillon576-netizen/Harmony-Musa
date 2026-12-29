@@ -621,6 +621,18 @@ mod tests {
     }
 
     #[test]
+    fn aguanta_frecuencias_bajas() {
+        for tipo in 0..5 {
+            let mut pedal = Reverb::default();
+            listo(&mut pedal, 8_000.0, &con(tipo as f32, &[("tamano", 1.0), ("mezcla", 1.0)]));
+            let mut izq: Vec<f32> = rasgueos(-12.0, 1.0, 8_000.0);
+            let mut der = izq.clone();
+            procesar(&mut pedal, &mut izq, &mut der, 64);
+            assert!(izq.iter().chain(&der).all(|x| x.is_finite() && x.abs() < 4.0), "tipo {tipo}");
+        }
+    }
+
+    #[test]
     fn cada_tipo_tiene_cola() {
         for tipo in 0..5 {
             let s = salida(&con(tipo as f32, &MOJADO), &impulso(48_000));

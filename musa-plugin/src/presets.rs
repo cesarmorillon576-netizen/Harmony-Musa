@@ -14,6 +14,10 @@ pub const VERSION_CALIBRACION: u32 = 6;
 static VACIO: BTreeMap<String, f32> = BTreeMap::new();
 
 pub fn carpeta_musa(variable: &str, en_linux: &str) -> PathBuf {
+    if cfg!(test) {
+        let pruebas = std::env::var_os("MUSA_PRUEBAS").map(PathBuf::from);
+        return pruebas.unwrap_or_else(|| std::env::temp_dir().join(format!("musa-pruebas-{}", std::process::id()))).join("musa");
+    }
     let de = |nombre: &str| std::env::var_os(nombre).map(PathBuf::from).filter(|p| p.is_absolute());
     let casa = || std::env::home_dir().unwrap_or_default();
     de(variable)

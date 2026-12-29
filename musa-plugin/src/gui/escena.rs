@@ -640,7 +640,7 @@ fn cabecera(
 fn volumen(l: &mut Lienzo, e: &mut Escena, setter: &ParamSetter, param: &FloatParam, k: usize, nombre: &str, (min, max): (f32, f32), derecha: f32, largo: f32) {
     let actual = param.value();
     let texto = match actual.round() {
-        db if min < 0.0 && db <= min => "Mudo".into(),
+        _ if min < 0.0 && actual <= min => "Mudo".into(),
         0.0 => "0 dB".into(),
         db => format!("{db:+.0} dB"),
     };

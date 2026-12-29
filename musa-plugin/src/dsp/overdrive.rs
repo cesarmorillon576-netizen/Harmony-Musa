@@ -163,6 +163,7 @@ pub struct Overdrive {
     etapas: [[TanhSuave; 3]; 2],
     recorte: [RecorteDuro; 2],
     gemelos: bool,
+    turno: usize,
 }
 
 impl Default for Overdrive {
@@ -197,6 +198,7 @@ impl Default for Overdrive {
             etapas: [[TanhSuave::default(); 3]; 2],
             recorte: [RecorteDuro::default(); 2],
             gemelos: true,
+            turno: 0,
         }
     }
 }
@@ -424,10 +426,11 @@ impl Pedal for Overdrive {
             self.igualar_canales();
         }
         self.gemelos &= iguales;
-        for (n, (l, r)) in izq.iter_mut().zip(der.iter_mut()).enumerate() {
-            if n % BLOQUE_FILTROS == 0 {
+        for (l, r) in izq.iter_mut().zip(der.iter_mut()) {
+            if self.turno == 0 {
                 self.mover_filtros();
             }
+            self.turno = (self.turno + 1) % BLOQUE_FILTROS;
             let presencia = self.presencia.siguiente();
             if presencia == 0.0 && self.pedido != self.caracter {
                 let gemelos = self.gemelos;

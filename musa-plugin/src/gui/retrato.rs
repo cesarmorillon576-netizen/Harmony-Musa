@@ -613,7 +613,7 @@ fn retratos_de_tipos() {
     }
 }
 
-const TAMANOS_GABINETE: [(u32, u32); 5] = [(640, 440), (840, 600), (1100, 700), (1366, 716), (2560, 1440)];
+const TAMANOS_GABINETE: [(u32, u32); 6] = [(640, 440), (840, 600), (1100, 600), (1100, 700), (1366, 716), (2560, 1440)];
 
 impl Taller {
     fn boton_gabinete(&mut self) {
@@ -907,4 +907,25 @@ fn secuencias() {
             t.retratar(&ruta);
         }
     }
+}
+
+#[test]
+fn la_lista_de_modelos_se_recorre_con_la_rueda() {
+    let mut t = Taller::nuevo(presets_de_prueba(), Vec2::new(1_100.0, 600.0));
+    t.gui.oraculo.con_modelos((0..12).map(|k| format!("modelo-{k:02}")).collect());
+    t.gui.panel = Panel::Ajustes;
+    (0..60).for_each(|_| drop(t.cuadro(0.016)));
+    let rodar = |t: &mut Taller, y: f32| {
+        t.eventos.push(Event::PointerMoved(Pos2::new(900.0, y)));
+        t.cuadro(0.016);
+        t.eventos.push(Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, -900.0), modifiers: Modifiers::NONE });
+        t.cuadro(0.016);
+        t.gui.oraculo.corrido
+    };
+    assert_eq!(rodar(&mut t, 200.0), 0.0);
+    let corrido = rodar(&mut t, 460.0);
+    if std::env::var_os("MUSA_FOTO").is_some() {
+        t.retratar("/tmp/rev/modelos.png");
+    }
+    assert_eq!(corrido, 9.0);
 }

@@ -25,9 +25,9 @@ Trae cuatro presets para empezar: uno de blues, uno de funk, uno ambiental y uno
 
 Descarga tu versión desde [Releases](https://github.com/cmorillon/Harmony-Musa/releases) y descomprímela.
 
-**Linux.** Trae el plugin y Musa sin DAW. Abre una terminal en la carpeta y corre `./instalar.sh`. Para usarla sin DAW hacen falta `pw-jack` y `pw-link`. Es donde la uso: Linux Mint 22.3 con PipeWire.
+**Linux.** Trae el plugin y Musa sin DAW. Abre una terminal en la carpeta y corre `./instalar.sh`. Para usarla sin DAW hacen falta `pw-jack`, `pw-link` y `pactl`. Es donde la uso: Linux Mint 22.3 con PipeWire.
 
-**Windows.** Solo el plugin. Copia `Harmony Musa.clap` a `C:\Program Files\Common Files\CLAP` y `Harmony Musa.vst3` a `C:\Program Files\Common Files\VST3`.
+**Windows.** Solo el plugin. No está firmado, así que antes de descomprimir haz clic derecho en el zip, entra a Propiedades, marca **Desbloquear** y acepta. Después copia `Harmony Musa.clap` a `C:\Program Files\Common Files\CLAP` y `Harmony Musa.vst3` a `C:\Program Files\Common Files\VST3`.
 
 **Mac.** Solo el plugin. Copia `Harmony Musa.clap` a `~/Library/Audio/Plug-Ins/CLAP` y `Harmony Musa.vst3` a `~/Library/Audio/Plug-Ins/VST3`. Como no está firmado por Apple, corre esto una vez:
 
@@ -35,7 +35,7 @@ Descarga tu versión desde [Releases](https://github.com/cmorillon/Harmony-Musa/
 xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/{CLAP,VST3}/Harmony\ Musa.*
 ```
 
-Las versiones de Windows y Mac todavía no las pruebo en una computadora real. Si algo falla, abre un [issue](https://github.com/cmorillon/Harmony-Musa/issues).
+La versión de Windows la probé con Reaper. La de Mac todavía no la pruebo en una computadora real. Si algo falla, abre un [issue](https://github.com/cmorillon/Harmony-Musa/issues).
 
 ### Reaper en Linux
 
@@ -59,7 +59,7 @@ Usa la IA que ya tengas en tu computadora: Ollama, LM Studio o llama.cpp. Si no 
 
 La IA no toca el audio, solo elige el estilo y qué tan cargado va. Los valores de los pedales salen de recetas que ya vienen en Musa, así que basta un modelo chico. Con LFM3 1.7B en una laptop con Ryzen 3 y sin GPU tarda unos 30 segundos.
 
-Con API key, lo único que sale de tu computadora es el texto que escribes. La clave se queda en un archivo tuyo, `oraculo.json`.
+Con API key, a ese servicio solo le llegan el texto que escribes, las instrucciones de Musa y tu clave. Tu audio nunca sale de tu computadora. La clave se queda en un archivo tuyo, `oraculo.json`.
 
 Sin IA, todo lo demás funciona igual.
 

@@ -23,6 +23,7 @@ pub struct Oraculo {
     probando: Option<Tarea<Result<u64, String>>>,
     resultado: Option<String>,
     modelos: Vec<String>,
+    pub corrido: f32,
     listados: Option<(String, String)>,
     listando: Option<Tarea<Result<Vec<String>, String>>>,
 }
@@ -72,6 +73,13 @@ impl Oraculo {
             self.modelos.clear();
             self.listados = None;
         }
+    }
+
+    #[cfg(test)]
+    pub fn con_modelos(&mut self, modelos: Vec<String>) {
+        self.locales = Some(Vec::new());
+        self.ajustes = AjustesOraculo { fuente: Fuente::Clave, ..Default::default() };
+        self.modelos = modelos;
     }
 
     fn listar_modelos(&mut self) {
@@ -252,7 +260,7 @@ pub fn panel_ia(l: &mut Lienzo, (x, y, w): (f32, f32, f32), e: &mut Escena, gui:
         }
         y += 34.0;
     }
-    let con_clave = en_uso.is_none() && gui.oraculo.locales.is_some();
+    let con_clave = en_uso.is_none() && gui.oraculo.locales.is_some() && !matches!(gui.oraculo.ajustes.fuente, Fuente::Local { .. });
     if renglon(l, locales.len(), (x, y, w), "Con API key", con_clave) && !con_clave {
         gui.oraculo.ajustes.fuente = Fuente::Clave;
         cambio = true;
@@ -293,18 +301,37 @@ pub fn panel_ia(l: &mut Lienzo, (x, y, w): (f32, f32, f32), e: &mut Escena, gui:
         }
         cambio |= campo(l, "ia_clave", (x, y, w), &mut gui.oraculo.ajustes.clave, "API key", true).lost_focus();
         y += 40.0;
-        let r = campo(l, "ia_modelo", (x, y, w), &mut gui.oraculo.ajustes.modelo, "Modelo", false);
+        let pista = match gui.oraculo.modelos.len() {
+            0 => "Modelo".to_string(),
+            n => format!("Busca entre {n} modelos"),
+        };
+        let r = campo(l, "ia_modelo", (x, y, w), &mut gui.oraculo.ajustes.modelo, &pista, false);
         cambio |= r.lost_focus();
+        if r.changed() {
+            gui.oraculo.corrido = 0.0;
+        }
         y += 40.0;
         if !l.inactivo && !l.ui.memory(|m| m.has_focus(egui::Id::new("ia_clave")) || m.has_focus(egui::Id::new("ia_url"))) {
             gui.oraculo.listar_modelos();
         }
         let buscado = gui.oraculo.ajustes.modelo.trim().to_lowercase();
         if !gui.oraculo.modelos.contains(&gui.oraculo.ajustes.modelo) {
-            sugeridos = gui.oraculo.modelos.iter().filter(|m| m.to_lowercase().contains(&buscado)).take(SUGERENCIAS).cloned().collect();
+            sugeridos = gui.oraculo.modelos.iter().filter(|m| m.to_lowercase().contains(&buscado)).cloned().collect();
         }
     }
-    for (i, modelo) in sugeridos.iter().enumerate() {
+    let sobran = sugeridos.len().saturating_sub(SUGERENCIAS) as f32;
+    let alto = 30.0 * SUGERENCIAS as f32;
+    if sobran > 0.0 {
+        if !l.inactivo && l.ui.rect_contains_pointer(l.marco(x, y - 4.0, w, alto)) {
+            gui.oraculo.corrido -= l.ui.input(|i| i.raw_scroll_delta.y) / 30.0;
+        }
+        let largo = (alto * SUGERENCIAS as f32 / sugeridos.len() as f32).max(14.0);
+        let avance = (gui.oraculo.corrido / sobran).clamp(0.0, 1.0);
+        l.caja(x + w + 4.0, y - 4.0 + (alto - largo) * avance, 3.0, largo, GRANATE);
+    }
+    gui.oraculo.corrido = gui.oraculo.corrido.clamp(0.0, sobran);
+    let primero = gui.oraculo.corrido.round() as usize;
+    for (i, modelo) in sugeridos.iter().skip(primero).take(SUGERENCIAS).enumerate() {
         if renglon(l, 10 + i, (x, y + 12.0, w), modelo, false) {
             gui.oraculo.ajustes.modelo.clone_from(modelo);
             cambio = true;

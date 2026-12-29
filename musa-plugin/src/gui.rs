@@ -32,6 +32,7 @@ use escena::{Escena, Panel};
 
 pub const ANCHO: u32 = 1_100;
 pub const ALTO: u32 = 700;
+pub const ALTO_PLUGIN: u32 = 600;
 
 #[derive(Default)]
 struct EstadoGui {
@@ -346,16 +347,26 @@ fn pedir_calibracion(params: &MusaParams, gui: &mut EstadoGui, indice: usize, es
     let id = params.presets.read().ok().and_then(|p| p.get(indice).map(|p| p.id.clone()));
     if let Some(id) = id {
         gui.recalibrar.insert(id, Instant::now() + espera);
+        fijar_calibracion(params, 0);
+    }
+}
+
+fn fijar_calibracion(params: &MusaParams, version: u32) {
+    if let Ok(mut actual) = params.calibracion.write() {
+        *actual = version;
     }
 }
 
 fn recalibrar_pendiente(params: &MusaParams, estado: &Estado, gui: &mut EstadoGui) {
     if let Some((id, nivel)) = gui.calibrando.as_mut().and_then(|(id, tarea)| Some((id.clone(), Tarea::recibir(tarea)?))) {
         let indice = params.presets.read().ok().and_then(|p| p.iter().position(|p| p.id == id));
-        if let (Some(indice), Ok(mut niveles)) = (indice, params.compensaciones.write()) {
+        if let (Some(indice), false, Ok(mut niveles)) = (indice, gui.recalibrar.contains_key(&id), params.compensaciones.write()) {
             if let Some(n) = niveles.get_mut(indice) {
                 *n = nivel;
             }
+        }
+        if gui.recalibrar.is_empty() {
+            fijar_calibracion(params, crate::presets::VERSION_CALIBRACION);
         }
         estado.ediciones.fetch_add(1, Ordering::Release);
     }
@@ -507,10 +518,12 @@ mod pruebas_gui {
         let (estado, mut gui) = (Estado::default(), EstadoGui::default());
         pedir_calibracion(&params, &mut gui, 0, Duration::ZERO);
         pedir_calibracion(&params, &mut gui, 1, Duration::ZERO);
+        assert_eq!(*params.calibracion.read().unwrap(), 0);
         for _ in 0..400 {
             recalibrar_pendiente(&params, &estado, &mut gui);
             std::thread::sleep(Duration::from_millis(10));
             if params.compensaciones.read().unwrap().iter().all(|c| *c != 99.0) {
+                assert_eq!(*params.calibracion.read().unwrap(), crate::presets::VERSION_CALIBRACION);
                 return;
             }
         }

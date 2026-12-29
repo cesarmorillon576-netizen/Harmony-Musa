@@ -36,7 +36,7 @@ pub enum Forma {
 impl Biquad {
     pub fn configurar(&mut self, forma: Forma, frecuencia: f32, fs: f32, ganancia_db: f32) {
         let a = 10f32.powf(ganancia_db / 40.0);
-        let w0 = TAU * frecuencia / fs;
+        let w0 = TAU * frecuencia.min(fs * 0.45) / fs;
         let (sen, cos) = w0.sin_cos();
         let (b0, b1, b2, a0, a1, a2) = match forma {
             Forma::PasaBajos(q) => {

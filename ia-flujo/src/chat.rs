@@ -109,7 +109,11 @@ fn modelos_en_disco(carpeta: &Path) -> Vec<String> {
 
 fn sirve_para_escribir(modelo: &str) -> bool {
     let m = modelo.to_lowercase();
-    !["embed", "whisper", "tts", "dall-e", "imagen", "moderation", "rerank"].iter().any(|x| m.contains(x))
+    ![
+        "embed", "whisper", "tts", "dall-e", "imagen", "moderation", "rerank", "-image", "nano-banana", "veo-", "lyria", "sora", "-audio", "-live", "realtime", "transcribe",
+        "robotics", "computer-use", "deep-research", "antigravity", "aqa",
+    ]
+    .iter().any(|x| m.contains(x))
 }
 
 fn nombres(lista: &Value, campo: &str) -> Vec<String> {
@@ -298,7 +302,7 @@ mod tests {
 
     #[test]
     fn lista_modelos_utiles() {
-        let datos = json!({ "data": [{ "id": "models/gemini-x" }, { "id": "text-embedding-3" }, { "id": "a" }] }).to_string();
+        let datos = json!({ "data": [{ "id": "models/gemini-x" }, { "id": "text-embedding-3" }, { "id": "models/gemini-x-image" }, { "id": "antigravity-preview" }, { "id": "a" }] }).to_string();
         let (url, _recibe) = servidor(vec![(200, datos)]);
         assert_eq!(modelos_con_clave(&url, "k").unwrap(), ["a", "gemini-x"]);
     }
