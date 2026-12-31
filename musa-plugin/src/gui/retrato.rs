@@ -616,6 +616,37 @@ fn retratos_de_tipos() {
     }
 }
 
+#[test]
+#[ignore]
+fn retratos_en_ingles() {
+    assert_eq!(tr("Puerta"), "Gate", "corre con MUSA_INGLES=1");
+    for (w, h) in [(1_100.0, 700.0), (640.0, 440.0)] {
+        for (k, id) in ORDEN_CADENA.iter().enumerate() {
+            let mut t = Taller::nuevo(presets_de_prueba(), Vec2::new(w, h));
+            t.gui.escena.elegido = k;
+            t.gui.sin_guardar.insert("Uno".into(), "Uno".into());
+            (0..60).for_each(|_| drop(t.cuadro(0.016)));
+            t.retratar(&format!("/tmp/anim/en-{w}-{k:02}-{id:?}.png"));
+        }
+        let mut t = Taller::nuevo(presets_de_prueba(), Vec2::new(w, h));
+        for (nombre, panel) in [("nuevo", Panel::Nuevo), ("afinador", Panel::Afinador), ("ajustes", Panel::Ajustes)] {
+            t.gui.panel = panel;
+            (0..60).for_each(|_| drop(t.cuadro(0.016)));
+            t.retratar(&format!("/tmp/anim/en-{w}-{nombre}.png"));
+        }
+        t.gui.panel = Panel::Pedal;
+        t.boton_gabinete();
+        (0..30).for_each(|_| drop(t.cuadro(0.016)));
+        t.retratar(&format!("/tmp/anim/en-{w}-gabinetes.png"));
+    }
+    let mut t = Taller::nuevo(presets_de_prueba(), Vec2::new(1_100.0, 700.0));
+    t.gui.panel = Panel::Ajustes;
+    (0..60).for_each(|_| drop(t.cuadro(0.016)));
+    t.clic(1_068.0, 226.0);
+    assert_eq!((tr("Puerta"), idioma::actual()), ("Puerta", Idioma::Es));
+    assert_eq!(std::fs::read_to_string(crate::solo::carpeta_config().join("interfaz.json")).unwrap(), r#"{"idioma":"es"}"#);
+}
+
 const TAMANOS_GABINETE: [(u32, u32); 6] = [(640, 440), (840, 600), (1100, 600), (1100, 700), (1366, 716), (2560, 1440)];
 
 impl Taller {

@@ -13,6 +13,7 @@ mod ajustes;
 pub mod dsp;
 mod gui;
 mod iconos;
+mod idioma;
 mod nuevo;
 pub mod solo;
 mod vigia;

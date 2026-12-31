@@ -13,6 +13,7 @@ use nih_plug_egui::resizable_window::ResizableWindow;
 use crate::afinador;
 use crate::ajustes;
 use crate::iconos;
+use crate::idioma::{self, tr, traducir, Idioma};
 use crate::oraculo::{AjustesOraculo, Tarea};
 use crate::params::{Modo, MusaParams, SALIDA_MAXIMA_DB, SALIDA_MINIMA_DB};
 use crate::presets::{calibrar, dir_presets};
@@ -93,7 +94,7 @@ fn impedimento_para_nuevo(gui: &EstadoGui) -> Option<String> {
     gui.sin_guardar
         .values()
         .next()
-        .map(|nombre| format!("Guarda \"{nombre}\" primero, o pulsa Recargar para descartarlo"))
+        .map(|nombre| tr("Guarda \"{nombre}\" primero, o pulsa Recargar para descartarlo").replace("{nombre}", nombre))
 }
 
 fn reencontrar(presets: &[Preset], id: Option<&str>, indice: i32) -> Option<i32> {
@@ -224,13 +225,13 @@ impl EstadoGui {
         }
         self.descartar = Some((Instant::now(), self.sin_guardar.clone()));
         self.avisar(match self.sin_guardar.len() {
-            1 => "Hay 1 preset sin guardar, pulsa otra vez para descartarlo".to_string(),
-            n => format!("Hay {n} presets sin guardar, pulsa otra vez para descartarlos"),
+            1 => tr("Hay 1 preset sin guardar, pulsa otra vez para descartarlo").to_string(),
+            n => tr("Hay {n} presets sin guardar, pulsa otra vez para descartarlos").replace("{n}", &n.to_string()),
         });
     }
 
     fn avisar(&mut self, texto: impl Into<String>) {
-        self.aviso = Some((texto.into(), Instant::now()));
+        self.aviso = Some((traducir(&texto.into()), Instant::now()));
     }
 
     fn carpeta(&self, preset: &Preset) -> PathBuf {

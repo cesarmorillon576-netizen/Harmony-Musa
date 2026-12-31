@@ -75,7 +75,7 @@ pub(super) fn mostrar(base: &mut Lienzo, escena: &mut Escena, actual: Gabinete, 
             let centro = arriba + fila / 2.0 + escena.suaves.presion(&r);
             dibujo(l, izq + 22.0, centro, 1.0, g, if seleccionado { CREMA } else { SEPIA });
             let tinta = if seleccionado { CREMA } else { TINTA };
-            l.texto(g.nombre(), izq + 44.0, centro, (12.0 / z).max(16.0), Letra::Texto, tinta, Align2::LEFT_CENTER);
+            l.texto(tr(g.nombre()), izq + 44.0, centro, (12.0 / z).max(16.0), Letra::Texto, tinta, Align2::LEFT_CENTER);
             let (n, pulgadas) = g.bocinas();
             if n > 0 {
                 l.texto(&format!("{n}x{pulgadas}"), izq + w - 9.0, centro, (11.0 / z).max(14.0), Letra::Texto, tinta, Align2::RIGHT_CENTER);
@@ -84,7 +84,7 @@ pub(super) fn mostrar(base: &mut Lienzo, escena: &mut Escena, actual: Gabinete, 
         };
         for (c, grupo) in grupos.iter().enumerate() {
             let izq = x + 8.0 + c as f32 * (columna + 8.0);
-            l.texto(["Guitarra", "Bajo"][c], izq + 8.0, y + 21.0, 20.0, Letra::Titulo, GRANATE, Align2::LEFT_CENTER);
+            l.texto([tr("Guitarra"), tr("Bajo")][c], izq + 8.0, y + 21.0, 20.0, Letra::Titulo, GRANATE, Align2::LEFT_CENTER);
             for (i, &g) in grupo.iter().enumerate() {
                 if opcion(&mut l, g, izq, y + 40.0 + i as f32 * fila, columna) {
                     elegido = Some(g);

@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use musa_catalogo::{es_hecho_a_mano, nombre_libre, preset_nuevo, slug, Preset};
 
 use crate::iconos;
+use crate::idioma::tr;
 use crate::presets::MAXIMO_PRESETS;
 
 const DE_FABRICA: [&str; 4] = [
@@ -23,12 +24,12 @@ pub fn estrenar(dir: &Path) {
 
 pub fn crear(dir: &Path, existentes: &[Preset]) -> Result<(PathBuf, Preset), String> {
     let creado = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-    agregar(dir, preset_nuevo("Mi sonido".into(), uuid::Uuid::new_v4().to_string(), creado), existentes)
+    agregar(dir, preset_nuevo(tr("Mi sonido").into(), uuid::Uuid::new_v4().to_string(), creado), existentes)
 }
 
 pub fn agregar(dir: &Path, mut preset: Preset, existentes: &[Preset]) -> Result<(PathBuf, Preset), String> {
     if existentes.len() >= MAXIMO_PRESETS {
-        return Err(format!("Llegaste al límite de {MAXIMO_PRESETS} presets"));
+        return Err(tr("Llegaste al límite de {n} presets").replace("{n}", &MAXIMO_PRESETS.to_string()));
     }
     preset.nombre = nombre_libre(&preset.nombre, existentes);
     let base = slug(&preset.nombre);

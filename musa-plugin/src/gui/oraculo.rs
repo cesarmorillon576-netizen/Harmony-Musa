@@ -58,7 +58,7 @@ impl Oraculo {
             self.locales = Some(locales);
         }
         if let Some(r) = Tarea::recibir(&mut self.probando) {
-            self.resultado = Some(r.map_or_else(|e| e, |s| format!("Lista, {s} s")));
+            self.resultado = Some(r.map_or_else(|e| e, |s| tr("Lista, {n} s").replace("{n}", &s.to_string())));
         }
         if let Some(r) = Tarea::recibir(&mut self.listando) {
             match r {
@@ -180,9 +180,9 @@ fn campo(l: &mut Lienzo, clave: &'static str, (x, y, w): (f32, f32, f32), texto:
 
 pub fn panel_nuevo(l: &mut Lienzo, p: (f32, f32, f32), e: &mut Escena, gui: &mut EstadoGui) -> bool {
     let (x, y, w) = p;
-    l.texto("Preset nuevo", x, y + 24.0, 28.0, Letra::Titulo, TINTA, Align2::LEFT_CENTER);
-    let a_mano = boton(l, e, "a_mano", "Armarlo a mano", (x, y + 58.0, w), true);
-    l.texto("Oráculo", x, y + 134.0, 24.0, Letra::Titulo, TINTA, Align2::LEFT_CENTER);
+    l.texto(tr("Preset nuevo"), x, y + 24.0, 28.0, Letra::Titulo, TINTA, Align2::LEFT_CENTER);
+    let a_mano = boton(l, e, "a_mano", tr("Armarlo a mano"), (x, y + 58.0, w), true);
+    l.texto(tr("Oráculo"), x, y + 134.0, 24.0, Letra::Titulo, TINTA, Align2::LEFT_CENTER);
     let (cy, alto) = (y + 158.0, 92.0);
     l.caja(x, cy, w, alto, ARENA);
     let pensando = gui.oraculo.pensando.is_some();
@@ -197,7 +197,7 @@ pub fn panel_nuevo(l: &mut Lienzo, p: (f32, f32, f32), e: &mut Escena, gui: &mut
             .id(egui::Id::new("peticion"))
             .font(FontId::proportional(15.0 * l.z))
             .text_color(l.tinta(TINTA))
-            .hint_text(RichText::new("Surf con mucho eco").color(l.tinta(SEPIA)))
+            .hint_text(RichText::new(tr("Surf con mucho eco")).color(l.tinta(SEPIA)))
             .frame(false)
             .margin(Margin::ZERO)
             .return_key(None)
@@ -209,13 +209,13 @@ pub fn panel_nuevo(l: &mut Lienzo, p: (f32, f32, f32), e: &mut Escena, gui: &mut
     let by = cy + alto + 10.0;
     let conexion = gui.oraculo.conexion();
     if pensando {
-        if boton(l, e, "cancelar", "Cancelar", (x, by, w), true) {
+        if boton(l, e, "cancelar", tr("Cancelar"), (x, by, w), true) {
             gui.oraculo.pensando = None;
             gui.oraculo.desde = None;
         }
     } else {
         let listo = conexion.is_some() && !gui.oraculo.peticion.trim().is_empty();
-        if boton(l, e, "pedir", "Pedir", (x, by, w), listo) || (entrar && listo) {
+        if boton(l, e, "pedir", tr("Pedir"), (x, by, w), listo) || (entrar && listo) {
             if let Some(conexion) = conexion.clone() {
                 let peticion = gui.oraculo.peticion.trim().to_string();
                 gui.oraculo.desde = Some(Instant::now());
@@ -225,10 +225,10 @@ pub fn panel_nuevo(l: &mut Lienzo, p: (f32, f32, f32), e: &mut Escena, gui: &mut
     }
     let sy = by + 56.0;
     let texto = match (&gui.oraculo.desde, &conexion) {
-        (Some(desde), _) => format!("Pensando… {} s", desde.elapsed().as_secs()),
+        (Some(desde), _) => tr("Pensando… {n} s").replace("{n}", &desde.elapsed().as_secs().to_string()),
         (None, Some(c)) => modelo_corto(&c.modelo),
-        (None, None) if gui.oraculo.locales.is_none() => "Buscando IA…".into(),
-        (None, None) => "Sin IA. Configúrala aquí".into(),
+        (None, None) if gui.oraculo.locales.is_none() => tr("Buscando IA…").into(),
+        (None, None) => tr("Sin IA. Configúrala aquí").into(),
     };
     let (texto, tam) = l.ajustado(&texto, w, 14.0, 11.0, Letra::Texto);
     let r = l.zona("ia_en_uso", x, sy - 12.0, w, 24.0, if pensando { Sense::hover() } else { Sense::click() });
@@ -256,7 +256,7 @@ pub fn panel_ia(l: &mut Lienzo, (x, y, w): (f32, f32, f32), e: &mut Escena, gui:
     let locales = gui.oraculo.locales().to_vec();
     let en_uso = gui.oraculo.local_en_uso().map(|ia| ia.nombre);
     if locales.is_empty() {
-        let texto = if gui.oraculo.locales.is_none() { "Buscando IA local…" } else { "No hay IA local" };
+        let texto = if gui.oraculo.locales.is_none() { tr("Buscando IA local…") } else { tr("No hay IA local") };
         l.texto(texto, x, y, 15.0, Letra::Texto, SEPIA, Align2::LEFT_CENTER);
         y += 34.0;
     }
@@ -269,7 +269,7 @@ pub fn panel_ia(l: &mut Lienzo, (x, y, w): (f32, f32, f32), e: &mut Escena, gui:
         y += 34.0;
     }
     let con_clave = en_uso.is_none() && gui.oraculo.locales.is_some() && !matches!(gui.oraculo.ajustes.fuente, Fuente::Local { .. });
-    if renglon(l, locales.len(), (x, y, w), "Con API key", con_clave) && !con_clave {
+    if renglon(l, locales.len(), (x, y, w), tr("Con API key"), con_clave) && !con_clave {
         gui.oraculo.ajustes.fuente = Fuente::Clave;
         cambio = true;
     }
@@ -291,7 +291,7 @@ pub fn panel_ia(l: &mut Lienzo, (x, y, w): (f32, f32, f32), e: &mut Escena, gui:
     } else if con_clave {
         let servicios = SERVICIOS.map(|(n, _)| n);
         let actual = gui.oraculo.ajustes.indice_servicio();
-        if let Some(nuevo) = pastilla(l, e, usize::MAX - 1, (x + w / 2.0, y + 19.0), w, &servicios, actual as f32) {
+        if let Some(nuevo) = pastilla(l, e, usize::MAX - 1, (x + w / 2.0, y + 19.0), w, &servicios.map(tr), actual as f32) {
             let ajustes = &mut gui.oraculo.ajustes;
             ajustes.servicio = servicios[nuevo as usize].into();
             ajustes.clave.clear();
@@ -309,7 +309,7 @@ pub fn panel_ia(l: &mut Lienzo, (x, y, w): (f32, f32, f32), e: &mut Escena, gui:
         }
         l.caja(x, y, w, 34.0, ARENA);
         cambio |= campo(l, "ia_clave", (x, y, w - 122.0), &mut gui.oraculo.ajustes.clave, "API key", true).lost_focus();
-        if palabra(l, "ia_pegar", "Pegar", (x + w - 60.0, y)) {
+        if palabra(l, "ia_pegar", tr("Pegar"), (x + w - 60.0, y)) {
             match ClipboardContext::new().and_then(|mut p| p.get_contents()) {
                 Ok(texto) if !texto.trim().is_empty() => {
                     gui.oraculo.ajustes.clave = texto.trim().chars().take(LARGO_CAMPO).collect();
@@ -319,14 +319,14 @@ pub fn panel_ia(l: &mut Lienzo, (x, y, w): (f32, f32, f32), e: &mut Escena, gui:
                 Err(_) => gui.avisar("No pude leer el portapapeles"),
             }
         }
-        if !gui.oraculo.ajustes.clave.is_empty() && palabra(l, "ia_copiar", "Copiar", (x + w - 122.0, y)) {
+        if !gui.oraculo.ajustes.clave.is_empty() && palabra(l, "ia_copiar", tr("Copiar"), (x + w - 122.0, y)) {
             l.ui.ctx().copy_text(gui.oraculo.ajustes.clave.clone());
         }
         gui.oraculo.ajustes.clave.retain(|c| !c.is_whitespace());
         y += 40.0;
         let pista = match gui.oraculo.modelos.len() {
-            0 => "Modelo".to_string(),
-            n => format!("Busca entre {n} modelos"),
+            0 => tr("Modelo").to_string(),
+            n => tr("Busca entre {n} modelos").replace("{n}", &n.to_string()),
         };
         let r = campo(l, "ia_modelo", (x, y, w), &mut gui.oraculo.ajustes.modelo, &pista, false);
         cambio |= r.lost_focus();
@@ -364,12 +364,12 @@ pub fn panel_ia(l: &mut Lienzo, (x, y, w): (f32, f32, f32), e: &mut Escena, gui:
     if sugeridos.is_empty() {
         let conexion = gui.oraculo.conexion();
         let probando = gui.oraculo.probando.is_some();
-        if boton(l, e, "probar", "Probar", (x, y + 4.0, 92.0), conexion.is_some() && !probando) {
+        if boton(l, e, "probar", tr("Probar"), (x, y + 4.0, 92.0), conexion.is_some() && !probando) {
             gui.oraculo.resultado = None;
             gui.oraculo.probando = conexion.map(|c| Tarea::lanzar(move || probar(&c)));
         }
-        let texto = if probando { "Probando…" } else { gui.oraculo.resultado.as_deref().unwrap_or_default() };
-        let (texto, tam) = l.ajustado(texto, w - 104.0, 14.0, 11.0, Letra::Texto);
+        let texto = traducir(if probando { "Probando…" } else { gui.oraculo.resultado.as_deref().unwrap_or_default() });
+        let (texto, tam) = l.ajustado(&texto, w - 104.0, 14.0, 11.0, Letra::Texto);
         l.texto(&texto, x + 104.0, y + 22.0, tam, Letra::Texto, SEPIA, Align2::LEFT_CENTER);
     }
     if cambio {

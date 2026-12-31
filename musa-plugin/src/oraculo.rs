@@ -9,6 +9,8 @@ use musa_catalogo::{Gabinete, PedalId, Preset};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::idioma::{self, tr, Idioma};
+
 pub const SERVICIOS: [(&str, &str); 5] = [
     ("OpenRouter", "https://openrouter.ai/api/v1"),
     ("OpenAI", "https://api.openai.com/v1"),
@@ -230,13 +232,13 @@ const ESTILOS: &[Estilo] = &[
         (Delay, &[("tipo", 3.0), ("tiempo_ms", 420.0), ("realimentacion", 0.45), ("mezcla", 0.32)]),
         (Reverb, &[("tipo", 4.0), ("tamano", 0.85), ("amortiguacion", 0.4), ("mezcla", 0.42)]),
     ] },
-    Estilo { nombre: "ambiental", describe: "espacial, triste, cielo", pistas: &["ambient", "espacial", "etere"], pedales: &[
+    Estilo { nombre: "ambiental", describe: "espacial, triste, cielo", pistas: &["ambient", "espacial", "etere", "spacey", "ethereal"], pedales: &[
         (Compresor, &[("umbral_db", -28.0), ("ratio", 4.0), ("ataque_ms", 30.0), ("release_ms", 400.0), ("ganancia_db", 5.0)]),
         (Chorus, &[("velocidad_hz", 0.4), ("profundidad", 0.5), ("mezcla", 0.3)]),
         (Delay, &[("tipo", 3.0), ("tiempo_ms", 500.0), ("realimentacion", 0.45), ("mezcla", 0.32), ("ping_pong", 1.0)]),
         (Reverb, &[("tipo", 3.0), ("tamano", 0.9), ("amortiguacion", 0.4), ("mezcla", 0.4), ("brillo", 0.4)]),
     ] },
-    Estilo { nombre: "psicodelico", describe: "Pink Floyd, viaje", pistas: &["psicodel", "pink floyd"], pedales: &[
+    Estilo { nombre: "psicodelico", describe: "Pink Floyd, viaje", pistas: &["psicodel", "psychedel", "pink floyd"], pedales: &[
         (Overdrive, &[("modo", 1.0), ("ganancia_db", 14.0), ("tono", 0.5), ("mezcla", 1.0), ("medios_db", 2.0)]),
         (Phaser, &[("velocidad_hz", 0.3), ("profundidad", 0.7), ("realimentacion", 0.5), ("mezcla", 0.42)]),
         (Delay, &[("tipo", 1.0), ("tiempo_ms", 440.0), ("realimentacion", 0.45), ("mezcla", 0.32)]),
@@ -250,7 +252,7 @@ const ESTILOS: &[Estilo] = &[
         (Compresor, &[("umbral_db", -22.0), ("ratio", 4.0), ("ataque_ms", 10.0), ("release_ms", 120.0), ("ganancia_db", 5.0)]),
         (Eq, &[("graves_db", 2.0), ("medios_db", -2.0), ("agudos_db", 4.0)]),
     ] },
-    Estilo { nombre: "bajo_sucio", describe: "bajo con distorsión", pistas: &["distor", "suci", "rock", "metal", "punk", "fuzz"], pedales: &[
+    Estilo { nombre: "bajo_sucio", describe: "bajo con distorsión", pistas: &["distor", "suci", "dirty", "rock", "metal", "punk", "fuzz"], pedales: &[
         (Overdrive, &[("modo", 1.0), ("ganancia_db", 20.0), ("tono", 0.45), ("mezcla", 0.6), ("graves_db", 1.0)]),
         (Compresor, &[("umbral_db", -24.0), ("ratio", 4.0), ("ataque_ms", 15.0), ("release_ms", 150.0), ("ganancia_db", 5.0)]),
         (Eq, &[("graves_db", 2.0), ("medios_db", 1.0), ("agudos_db", 1.0)]),
@@ -271,9 +273,12 @@ const EXTRAS: &[Extra] = &[
     ("phaser", Phaser, &[]),
     ("tremolo", Tremolo, &[]),
     ("octava", Octavador, &[]),
+    ("octave", Octavador, &[]),
     ("reversa", Delay, &[("tipo", 2.0)]),
+    ("reverse", Delay, &[("tipo", 2.0)]),
     ("shimmer", Reverb, &[("tipo", 3.0), ("tamano", 0.85), ("mezcla", 0.35)]),
     ("resorte", Reverb, &[("tipo", 2.0)]),
+    ("spring reverb", Reverb, &[("tipo", 2.0)]),
     ("delay", Delay, &[]),
     ("reverb", Reverb, &[]),
 ];
@@ -297,14 +302,14 @@ fn menciona(texto: &str, palabra: &str) -> bool {
     texto.match_indices(palabra).any(|(i, _)| {
         let antes = &texto[..i];
         let anterior = antes.split_whitespace().next_back().unwrap_or_default();
-        !antes.chars().next_back().is_some_and(char::is_alphanumeric) && !matches!(anterior, "sin" | "no" | "nada" | "menos")
+        !antes.chars().next_back().is_some_and(char::is_alphanumeric) && !matches!(anterior, "sin" | "no" | "nada" | "menos" | "without" | "less")
     })
 }
 
 fn es_para_bajo(texto: &str) -> bool {
     let palabras: Vec<&str> = texto.split(|c: char| !c.is_alphanumeric()).filter(|p| !p.is_empty()).collect();
     palabras.iter().enumerate().any(|(i, p)| {
-        matches!(*p, "bajo" | "bass" | "bajista") && !(i > 0 && matches!(palabras[i - 1], "mas" | "volumen" | "tono" | "muy" | "sonido"))
+        matches!(*p, "bajo" | "bass" | "bajista") && !(i > 0 && matches!(palabras[i - 1], "mas" | "volumen" | "tono" | "muy" | "sonido" | "more" | "less" | "extra"))
     })
 }
 
@@ -337,13 +342,17 @@ fn esquema(peticion: &str) -> Value {
     })
 }
 
-fn instrucciones(peticion: &str) -> String {
+fn instrucciones(peticion: &str, idioma: Idioma) -> String {
+    let (lengua, ejemplo) = match idioma {
+        Idioma::Es => ("español", "Eco de Piedra"),
+        Idioma::En => ("inglés", "Stone Echo"),
+    };
     let lista: String = candidatos(peticion).iter().map(|e| format!("{}: {}\n", e.nombre, e.describe)).collect();
     format!(
         "Elige el estilo que mejor describe el sonido pedido para guitarra o bajo.\nEstilos:\n{lista}\
 distorsion, espacio (eco) y brillo: 0 normal, 1 o 2 si piden más, -1 o -2 si piden menos.\n\
-nombre: 2 palabras poéticas en español.\n\
-Responde solo con JSON. Ejemplo: \"rock con mucho eco\" = {{\"estilo\":\"rock\",\"distorsion\":0,\"espacio\":2,\"brillo\":0,\"nombre\":\"Eco de Piedra\"}}"
+nombre: 2 palabras poéticas en {lengua}.\n\
+Responde solo con JSON. Ejemplo: \"rock con mucho eco\" = {{\"estilo\":\"rock\",\"distorsion\":0,\"espacio\":2,\"brillo\":0,\"nombre\":\"{ejemplo}\"}}"
     )
 }
 
@@ -363,7 +372,7 @@ struct Receta {
 fn nombre_limpio(nombre: &str) -> String {
     let limpio: String = nombre.split_whitespace().collect::<Vec<_>>().join(" ").chars().filter(|c| !c.is_control()).take(NOMBRE_MAXIMO).collect();
     if limpio.is_empty() {
-        "Voz del Oráculo".into()
+        tr("Voz del Oráculo").into()
     } else {
         limpio
     }
@@ -415,8 +424,8 @@ fn cocinar(receta: &Receta, peticion: &str) -> Preset {
         mover(id, "mezcla", &|v| (v * (1.0 + 0.35 * mas_espacio)).min(v.max(0.5)));
     }
     mover(Reverb, "tamano", &|v| v + 0.08 * mas_espacio);
-    for (palabra, id) in [("reverb", Reverb), ("delay", Delay), ("eco", Delay), ("chorus", Chorus), ("phaser", Phaser), ("tremolo", Tremolo), ("distor", Overdrive)] {
-        let negado = ["sin ", "nada de "].iter().any(|n| texto.contains(&format!("{n}{palabra}")));
+    for (palabra, id) in [("reverb", Reverb), ("delay", Delay), ("eco", Delay), ("echo", Delay), ("chorus", Chorus), ("phaser", Phaser), ("tremolo", Tremolo), ("distor", Overdrive)] {
+        let negado = ["sin", "nada de", "no", "without"].iter().any(|n| format!(" {texto}").contains(&format!(" {n} {palabra}")));
         if let Some(p) = preset.pedales.get_mut(&id).filter(|_| negado) {
             p.activo = false;
         }
@@ -426,7 +435,7 @@ fn cocinar(receta: &Receta, peticion: &str) -> Preset {
 }
 
 pub fn pedir(conexion: &Conexion, peticion: &str) -> Result<(Preset, f32), String> {
-    let respuesta = ia_flujo::chat::preguntar(conexion, &instrucciones(peticion), peticion, &esquema(peticion)).map_err(|e| e.to_string())?;
+    let respuesta = ia_flujo::chat::preguntar(conexion, &instrucciones(peticion, idioma::actual()), peticion, &esquema(peticion)).map_err(|e| e.to_string())?;
     let receta: Receta = serde_json::from_value(respuesta).map_err(|_| "El modelo no siguió las instrucciones".to_string())?;
     let preset = cocinar(&receta, peticion);
     let nivel = crate::presets::calibrar(&preset);
@@ -505,6 +514,18 @@ mod tests {
         let suave = cocinar(&receta("rock", -2.0, 0.0, 0.0), "rock").pedales[&Overdrive].valores["ganancia_db"];
         let duro = cocinar(&receta("rock", 2.0, 0.0, 0.0), "rock").pedales[&Overdrive].valores["ganancia_db"];
         assert!(duro > suave + 15.0);
+    }
+
+    #[test]
+    fn entiende_ingles() {
+        let activo = |peticion: &str, estilo: &str, id: PedalId| cocinar(&receta(estilo, 0.0, 0.0, 0.0), peticion).pedales[&id].activo;
+        assert!(activo("surf", "surf", Reverb) && !activo("surf without reverb", "surf", Reverb));
+        assert!(!activo("surf, no reverb", "surf", Reverb) && activo("piano reverb surf", "surf", Reverb));
+        assert!(!activo("reggae without echo", "reggae", Delay));
+        assert!(activo("clean with octave", "limpio", Octavador) && !activo("clean without octave", "limpio", Octavador));
+        assert!(es_para_bajo("funky bass") && !es_para_bajo("rock with more bass"));
+        assert_eq!(candidatos("psychedelic lead")[0].nombre, "hard_rock");
+        assert!(instrucciones("rock", Idioma::En).contains("en inglés") && instrucciones("rock", Idioma::Es).contains("en español"));
     }
 
     #[test]

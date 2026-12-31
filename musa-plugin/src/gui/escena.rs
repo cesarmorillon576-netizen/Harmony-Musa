@@ -163,7 +163,7 @@ pub fn intervalo(semitonos: i32) -> &'static str {
 
 fn pintar_intervalo(l: &Lienzo, semitonos: i32, (cx, cy): Punto, ancho: f32, color: Color32) {
     let flecha = if semitonos == 0 { 0.0 } else { 13.0 };
-    let (texto, tam) = l.ajustado(intervalo(semitonos), ancho - flecha, 19.0, 11.0, Letra::Firme);
+    let (texto, tam) = l.ajustado(tr(intervalo(semitonos)), ancho - flecha, 19.0, 11.0, Letra::Firme);
     l.texto(&texto, cx - flecha / 2.0, cy, tam, Letra::Firme, color, Align2::CENTER_CENTER);
     if semitonos != 0 {
         let (x, s) = (cx + l.ancho(&texto, tam, Letra::Firme) / 2.0 + 2.0, semitonos.signum() as f32);
@@ -564,10 +564,10 @@ enum Boton {
 impl Boton {
     fn nombre(self) -> &'static str {
         match self {
-            Boton::Ajustes => "Configuración",
-            Boton::Recargar => "Recargar presets",
-            Boton::Nuevo => "Preset nuevo",
-            Boton::Afinador => "Afinador",
+            Boton::Ajustes => tr("Configuración"),
+            Boton::Recargar => tr("Recargar presets"),
+            Boton::Nuevo => tr("Preset nuevo"),
+            Boton::Afinador => tr("Afinador"),
         }
     }
 
@@ -655,8 +655,8 @@ fn cabecera(
         derecha -= 42.0;
     }
     let largo = if p.w < 900.0 { 80.0 } else { 130.0 };
-    volumen(l, e, setter, &params.salida, 1, "Salida", (SALIDA_MINIMA_DB, SALIDA_MAXIMA_DB), derecha - 8.0, largo);
-    volumen(l, e, setter, &params.entrada, 0, "Entrada", (0.0, 40.0), derecha - 98.0 - largo, largo);
+    volumen(l, e, setter, &params.salida, 1, tr("Salida"), (SALIDA_MINIMA_DB, SALIDA_MAXIMA_DB), derecha - 8.0, largo);
+    volumen(l, e, setter, &params.entrada, 0, tr("Entrada"), (0.0, 40.0), derecha - 98.0 - largo, largo);
     ayuda
 }
 
@@ -664,7 +664,7 @@ fn cabecera(
 fn volumen(l: &mut Lienzo, e: &mut Escena, setter: &ParamSetter, param: &FloatParam, k: usize, nombre: &str, (min, max): (f32, f32), derecha: f32, largo: f32) {
     let actual = param.value();
     let texto = match actual.round() {
-        _ if min < 0.0 && actual <= min => "Mudo".into(),
+        _ if min < 0.0 && actual <= min => tr("Mudo").into(),
         0.0 => "0 dB".into(),
         db => format!("{db:+.0} dB"),
     };
@@ -771,7 +771,7 @@ fn banda(
     let nx = ix + radio + 22.0;
     let ancho = limite - nx - 16.0;
     let (ny, tam) = (y + h * 0.37, if p.chico { 33.0 } else { 44.0 });
-    let nombre = mostrado.map_or("Sin preset", |p| p.nombre.as_str());
+    let nombre = mostrado.map_or(tr("Sin preset"), |p| p.nombre.as_str());
     let (texto, tam_nombre) = l.ajustado(nombre, ancho, tam, 18.0, Letra::Titulo);
     let medido = l.ancho(&texto, tam_nombre, Letra::Titulo);
     l.recortar(p.m, y, p.x1 - p.m, h);
@@ -810,7 +810,7 @@ fn banda(
     l.alfa = tinta;
     let by = y + h * 0.76;
     let gabinete=mostrado.unwrap_or(preset).gabinete;
-    let texto = gabinete.nombre();
+    let texto = tr(gabinete.nombre());
     let w = l.ancho(texto, 14.0, Letra::Texto) + 50.0;
     let alto = (32.0 / l.z).max(32.0);
     e.ancla = (nx, by + alto / 2.0);
@@ -829,13 +829,13 @@ fn banda(
     let v = e.suaves.hacia("guardar", 0, if pendiente { 1.0 } else { 0.0 }, CONTROL_S);
     if v > 0.02 {
         l.alfa = v * tinta;
-        let w2 = l.ancho("Guardar", 14.0, Letra::Firme) + 28.0;
+        let w2 = l.ancho(tr("Guardar"), 14.0, Letra::Firme) + 28.0;
         let x = nx + w + 8.0 - (1.0 - v) * 10.0;
         let r = l.zona("guardar", x, by - 14.0, w2, 28.0, Sense::click());
         let by = by + e.suaves.presion(&r);
         let sobre = e.suaves.hacia("guardar", 1, if r.hovered() { 1.0 } else { 0.0 }, RESPUESTA_S);
         l.caja(x, by - 13.0, w2, 26.0, mezclar(CREMA, Color32::WHITE, sobre));
-        l.texto("Guardar", x + w2 / 2.0, by, 14.0, Letra::Firme, GRANATE, Align2::CENTER_CENTER);
+        l.texto(tr("Guardar"), x + w2 / 2.0, by, 14.0, Letra::Firme, GRANATE, Align2::CENTER_CENTER);
         l.alfa = 1.0;
         if pendiente && r.clicked() {
             guardar(params, estado, gui, setter, indice);
@@ -889,7 +889,7 @@ fn lista(
 ) {
     let (x, y, w) = (p.m, p.y, p.lista_w);
     if presets.is_empty() {
-        l.texto("Crea uno con +", x, y + 18.0, 15.0, Letra::Texto, SEPIA, Align2::LEFT_CENTER);
+        l.texto(tr("Crea uno con +"), x, y + 18.0, 15.0, Letra::Texto, SEPIA, Align2::LEFT_CENTER);
         return;
     }
     let visibles = ((p.h - y - 12.0) / FILA).floor().max(1.0);
@@ -1049,7 +1049,7 @@ fn anfora(
             l.franja(cx, filas(y, y + bh, 10).map(|y| (y, radio(y))), color.gamma_multiply(0.08 * sobre + 0.09 * presion));
         }
         let tam = if bh < 37.0 { 14.5 } else { 16.5 };
-        let hueco = l.ancho(NOMBRES[i], tam, Letra::Firme) / 2.0 + 11.0;
+        let hueco = l.ancho(tr(NOMBRES[i]), tam, Letra::Firme) / 2.0 + 11.0;
         let rf = (bh * 0.31).min(16.0);
         let lugar = Some(hueco + rf * 1.05).filter(|x| x + rf * 0.95 < a - 3.0);
         let gesto = e.gesto(i, prendidos[i], estado);
@@ -1059,7 +1059,7 @@ fn anfora(
                     dibujar(l, id, cx + s * x, cy, rf, figura, g);
                 }
             }
-            l.texto(NOMBRES[i], cx, cy, tam, Letra::Firme, nombre, Align2::CENTER_CENTER);
+            l.texto(tr(NOMBRES[i]), cx, cy, tam, Letra::Firme, nombre, Align2::CENTER_CENTER);
         };
         if on < 1.0 {
             if on > 0.0 {
@@ -1152,7 +1152,7 @@ fn panel_pedal(
     let id = ORDEN_CADENA[k];
     let on = prendidos[k];
     let (x, y, w) = (p.panel_x, p.y, p.panel_w);
-    l.texto(NOMBRES[k], x, y + 24.0, 28.0, Letra::Titulo, TINTA, Align2::LEFT_CENTER);
+    l.texto(tr(NOMBRES[k]), x, y + 24.0, 28.0, Letra::Titulo, TINTA, Align2::LEFT_CENTER);
     l.alfa = 1.0;
     if interruptor(l, e, "prendido", k, x + w - 52.0, y + 23.0, on) {
         conmutar(params, estado, gui, setter, vigente, id, on);
@@ -1212,7 +1212,7 @@ fn panel_pedal(
             }
             etiqueta_y = cy + radio + 35.0;
         }
-        let (texto, tam) = l.ajustado(spec.nombre, celda - 3.0, 14.0, 11.0, Letra::Texto);
+        let (texto, tam) = l.ajustado(tr(spec.nombre), celda - 3.0, 14.0, 11.0, Letra::Texto);
         l.texto(&texto, cx, etiqueta_y, tam, Letra::Texto, Color32::from_rgb(0x4a, 0x35, 0x2b), Align2::CENTER_CENTER);
         l.alfa = 1.0;
         if let Some(valor) = nuevo.filter(|v| *v != actual) {
@@ -1252,7 +1252,7 @@ fn botonera(l: &mut Lienzo, e: &mut Escena, base: usize, (x, y, w): (f32, f32, f
             mezclar(mezclar(ARENA, ARENA_VIVA, sobre), GRANATE, puesta),
             None,
         );
-        let (texto, tam) = l.ajustado(opcion, ancho - 16.0, 15.0, 10.5, Letra::Firme);
+        let (texto, tam) = l.ajustado(tr(opcion), ancho - 16.0, 15.0, 10.5, Letra::Firme);
         l.texto(&texto, bx + ancho / 2.0, by + ALTO_OPCION / 2.0 + presion, tam, Letra::Firme, mezclar(TINTA, CREMA, puesta), Align2::CENTER_CENTER);
         if r.clicked() && i != elegida {
             nuevo = Some(i as f32);
@@ -1380,7 +1380,21 @@ fn panel_afinador(l: &mut Lienzo, p: &Plano, e: &mut Escena, gui: &mut EstadoGui
     if interruptor(l, e, "silenciar", 0, cx - 26.0, y, silenciar) {
         estado.silenciar.store(!silenciar, Ordering::Relaxed);
     }
-    l.texto("Silenciar", cx, y + 30.0, 14.0, Letra::Texto, SEPIA, Align2::CENTER_CENTER);
+    l.texto(tr("Silenciar"), cx, y + 30.0, 14.0, Letra::Texto, SEPIA, Align2::CENTER_CENTER);
+}
+
+fn elegir_idioma(l: &mut Lienzo, gui: &mut EstadoGui, derecha: f32, y: f32) {
+    let (otro, texto) = match idioma::actual() {
+        Idioma::Es => (Idioma::En, "EN"),
+        Idioma::En => (Idioma::Es, "ES"),
+    };
+    let r = l.zona("idioma", derecha - 34.0, y - 18.0, 34.0, 36.0, Sense::click());
+    l.texto(texto, derecha, y + 2.0, 15.0, Letra::Firme, if r.hovered() || r.has_focus() { TINTA } else { GRANATE }, Align2::RIGHT_CENTER);
+    if r.clicked() {
+        if let Err(error) = idioma::cambiar(otro) {
+            gui.avisar(format!("No se pudo guardar: {error}"));
+        }
+    }
 }
 
 fn panel_ajustes(l: &mut Lienzo, p: &Plano, e: &mut Escena, gui: &mut EstadoGui) {
@@ -1388,7 +1402,7 @@ fn panel_ajustes(l: &mut Lienzo, p: &Plano, e: &mut Escena, gui: &mut EstadoGui)
     let mut y = p.y + 24.0;
     if gui.solo.is_some() {
         let mut tx = x;
-        for (ia, texto) in [(false, "Audio"), (true, "Oráculo")] {
+        for (ia, texto) in [(false, "Audio"), (true, tr("Oráculo"))] {
             let ancho = l.ancho(texto, 28.0, Letra::Titulo);
             let r = l.zona(("seccion", ia), tx, y - 20.0, ancho, 40.0, Sense::click());
             let puesta = e.suaves.hacia("seccion", ia as usize, if gui.oraculo.en_ajustes == ia { 1.0 } else { 0.0 }, CONTROL_S);
@@ -1402,8 +1416,9 @@ fn panel_ajustes(l: &mut Lienzo, p: &Plano, e: &mut Escena, gui: &mut EstadoGui)
             tx += ancho + 22.0;
         }
     } else {
-        l.texto("Oráculo", x, y, 28.0, Letra::Titulo, TINTA, Align2::LEFT_CENTER);
+        l.texto(tr("Oráculo"), x, y, 28.0, Letra::Titulo, TINTA, Align2::LEFT_CENTER);
     }
+    elegir_idioma(l, gui, x + w, y);
     y += 46.0;
     if gui.solo.is_none() || gui.oraculo.en_ajustes {
         oraculo::panel_ia(l, (x, y, w), e, gui);
@@ -1413,7 +1428,7 @@ fn panel_ajustes(l: &mut Lienzo, p: &Plano, e: &mut Escena, gui: &mut EstadoGui)
     let mut elegido = None;
     for captura in [true, false] {
         let (lista, actual) = if captura { (&solo.informe.entradas, &solo.ajustes.entrada) } else { (&solo.informe.salidas, &solo.ajustes.salida) };
-        l.texto(if captura { "Entrada" } else { "Salida" }, x, y, 20.0, Letra::Titulo, TINTA, Align2::LEFT_CENTER);
+        l.texto(if captura { tr("Entrada") } else { tr("Salida") }, x, y, 20.0, Letra::Titulo, TINTA, Align2::LEFT_CENTER);
         y += 30.0;
         for (i, d) in lista.iter().enumerate() {
             let puesto = actual.as_deref() == Some(d.nodo.as_str());
@@ -1421,7 +1436,7 @@ fn panel_ajustes(l: &mut Lienzo, p: &Plano, e: &mut Escena, gui: &mut EstadoGui)
             if puesto || r.hovered() {
                 l.caja(x, y - 16.0, w, 32.0, if puesto { GRANATE } else { ARENA });
             }
-            let (texto, tam) = l.ajustado(&d.nombre, w - 24.0, 15.0, 12.0, Letra::Texto);
+            let (texto, tam) = l.ajustado(tr(&d.nombre), w - 24.0, 15.0, 12.0, Letra::Texto);
             l.texto(&texto, x + 12.0, y, tam, Letra::Texto, if puesto { CREMA } else { TINTA }, Align2::LEFT_CENTER);
             if r.clicked() && !puesto {
                 elegido = Some((captura, d.clone()));
@@ -1431,10 +1446,13 @@ fn panel_ajustes(l: &mut Lienzo, p: &Plano, e: &mut Escena, gui: &mut EstadoGui)
         y += 14.0;
     }
     if let Some(texto) = &solo.informe.aviso {
-        let (texto, tam) = l.ajustado(texto, w, 14.0, 11.0, Letra::Texto);
+        let (texto, tam) = l.ajustado(&traducir(texto), w, 14.0, 11.0, Letra::Texto);
         l.texto(&texto, x, y, tam, Letra::Texto, GRANATE, Align2::LEFT_CENTER);
     } else if let Some([total, entrada, salida]) = solo.informe.retraso_ms {
-        l.texto(&format!("Retraso aproximado: {total:.0} ms (entrada {entrada:.0}, salida {salida:.0})"), x, y, 14.0, Letra::Texto, SEPIA, Align2::LEFT_CENTER);
+        let texto = [("{total}", total), ("{entrada}", entrada), ("{salida}", salida)]
+            .iter()
+            .fold(tr("Retraso aproximado: {total} ms (entrada {entrada}, salida {salida})").to_string(), |t, (hueco, ms)| t.replace(hueco, &format!("{ms:.0}")));
+        l.texto(&texto, x, y, 14.0, Letra::Texto, SEPIA, Align2::LEFT_CENTER);
     }
     if let Some((captura, d)) = elegido {
         solo_elegir(gui, captura, d);
