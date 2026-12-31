@@ -20,7 +20,7 @@ const CUADROS: usize = 1 << 14;
 const FUNDIDO: f32 = 1.0 / 256.0;
 const CALLADO: Duration = Duration::from_secs(2);
 const SILENCIO_S: f32 = 3.0;
-const PRUEBA: Duration = Duration::from_secs(10);
+const TROPIEZOS: u32 = 2;
 const MARGEN_S: f64 = 0.002;
 pub(crate) const ARRANQUE_S: f64 = 3.0;
 const EXCESO_S: f64 = 0.020;
@@ -148,7 +148,7 @@ impl Lector {
     }
 }
 
-pub(crate) fn afinar_hilo() {
+fn afinar_hilo() {
     #[cfg(windows)]
     unsafe {
         let mut tarea = 0;
@@ -315,7 +315,6 @@ struct Audio {
     senales: Arc<Senales>,
     eleccion: (Option<String>, String),
     vistas: [(u32, Instant); 2],
-    desde: Instant,
 }
 
 impl Audio {
@@ -463,7 +462,23 @@ fn abrir(entradas: &[(String, Device)], salidas: &[(String, Device)], eleccion: 
     procesador.preparar(config.sample_rate().0 as f32, BLOQUE);
     let emisor = Emisor { lector, procesador, senales: senales.clone(), izq: vec![0.0; CUADROS], der: vec![0.0; CUADROS], afinado: false };
     let stream = abrir_salida(salida, &config, emisor, &senales, rapido)?;
-    Some((Audio { _entrada: entrada, _salida: stream, senales, eleccion, vistas: [(0, Instant::now()); 2], desde: Instant::now() }, conectada))
+    Some((Audio { _entrada: entrada, _salida: stream, senales, eleccion, vistas: [(0, Instant::now()); 2] }, conectada))
+}
+
+#[derive(Default)]
+struct Ruta {
+    eleccion: Option<(Option<String>, String)>,
+    tropiezos: u32,
+}
+
+impl Ruta {
+    fn rapida(&mut self, quiero: Option<&(Option<String>, String)>, fallo: bool) -> bool {
+        self.tropiezos += u32::from(fallo);
+        if quiero.is_some() && quiero != self.eleccion.as_ref() {
+            *self = Self { eleccion: quiero.cloned(), tropiezos: 0 };
+        }
+        self.tropiezos < TROPIEZOS
+    }
 }
 
 fn a_salvo<T>(tarea: impl FnOnce() -> Option<T>) -> Option<T> {
@@ -480,7 +495,7 @@ pub(crate) fn vigilar(pizarra: Weak<Mutex<Pizarra>>, params: Arc<MusaParams>, es
     let mut ultima: Option<(Instant, bool)> = None;
     let mut conectada = true;
     let mut en_silencio = false;
-    let mut rapido = true;
+    let mut ruta = Ruta::default();
     loop {
         let Some(viva) = pizarra.upgrade() else { return };
         let fallo = audio.as_mut().is_some_and(Audio::detenido);
@@ -502,7 +517,7 @@ pub(crate) fn vigilar(pizarra: Weak<Mutex<Pizarra>>, params: Arc<MusaParams>, es
             let quiero = salida.or_else(salida_del_sistema).filter(|s| esta(&salidas, s)).map(|s| (entrada.clone().filter(|_| !sin_entrada), s));
             let otra = audio.as_ref().map(|a| &a.eleccion) != quiero.as_ref();
             if fallo || !conectada || otra {
-                rapido = if otra { true } else { rapido && !(fallo && audio.as_ref().is_some_and(|a| a.desde.elapsed() < PRUEBA)) };
+                let rapido = ruta.rapida(quiero.as_ref(), fallo);
                 audio = None;
                 conectada = true;
                 if let Some((nuevo, bien)) = quiero.and_then(|q| a_salvo(|| abrir(&entradas, &salidas, q, &params, &estado, rapido))) {
@@ -669,6 +684,18 @@ mod tests {
         };
         assert_eq!(margen_tras_tropiezo(50), FS * MARGEN_S);
         assert!(margen_tras_tropiezo(1_000) > FS * MARGEN_S);
+    }
+
+    #[test]
+    fn tras_dos_fallas_se_queda_en_la_via_segura() {
+        let (guitarra, otra) = ((Some("guitarra".to_string()), "bocinas".to_string()), (None, "bocinas".to_string()));
+        let mut ruta = Ruta::default();
+        assert!(ruta.rapida(Some(&guitarra), false));
+        assert!(ruta.rapida(Some(&guitarra), true));
+        assert!(!ruta.rapida(Some(&guitarra), true));
+        assert!(!ruta.rapida(None, false));
+        assert!(!ruta.rapida(Some(&guitarra), false));
+        assert!(ruta.rapida(Some(&otra), false));
     }
 
     #[test]

@@ -1,3 +1,4 @@
+use copypasta::{ClipboardContext, ClipboardProvider};
 use ia_flujo::chat::{detectar, modelos_con_clave, Conexion, IaLocal};
 use nih_plug_egui::egui::{FontId, Key, Margin, RichText, TextEdit};
 
@@ -8,6 +9,7 @@ use crate::oraculo::{modelo_corto, pedir, probar, AjustesOraculo, Fuente, Tarea,
 
 const PETICION_MAXIMA: usize = 200;
 const SUGERENCIAS: usize = 3;
+const LARGO_CAMPO: usize = 400;
 
 type Sonido = Result<(Preset, f32), String>;
 
@@ -153,6 +155,12 @@ fn boton(l: &mut Lienzo, e: &mut Escena, clave: &'static str, texto: &str, (x, y
     vivo && r.clicked()
 }
 
+fn palabra(l: &mut Lienzo, clave: &'static str, texto: &str, (x, y): (f32, f32)) -> bool {
+    let r = l.zona(clave, x, y, 60.0, 34.0, Sense::click());
+    l.texto(texto, x + 30.0, y + 17.0, 14.0, Letra::Firme, if r.hovered() || r.has_focus() { TINTA } else { GRANATE }, Align2::CENTER_CENTER);
+    r.clicked()
+}
+
 fn campo(l: &mut Lienzo, clave: &'static str, (x, y, w): (f32, f32, f32), texto: &mut String, pista: &str, secreto: bool) -> egui::Response {
     l.caja(x, y, w, 34.0, ARENA);
     if l.inactivo {
@@ -166,7 +174,7 @@ fn campo(l: &mut Lienzo, clave: &'static str, (x, y, w): (f32, f32, f32), texto:
         .frame(false)
         .margin(Margin::ZERO)
         .password(secreto)
-        .char_limit(400);
+        .char_limit(LARGO_CAMPO);
     l.ui.put(l.marco(x + 11.0, y + 7.0, w - 22.0, 20.0), edicion)
 }
 
@@ -299,7 +307,22 @@ pub fn panel_ia(l: &mut Lienzo, (x, y, w): (f32, f32, f32), e: &mut Escena, gui:
             gui.oraculo.cuidar_clave(&antes);
             y += 40.0;
         }
-        cambio |= campo(l, "ia_clave", (x, y, w), &mut gui.oraculo.ajustes.clave, "API key", true).lost_focus();
+        l.caja(x, y, w, 34.0, ARENA);
+        cambio |= campo(l, "ia_clave", (x, y, w - 122.0), &mut gui.oraculo.ajustes.clave, "API key", true).lost_focus();
+        if palabra(l, "ia_pegar", "Pegar", (x + w - 60.0, y)) {
+            match ClipboardContext::new().and_then(|mut p| p.get_contents()) {
+                Ok(texto) if !texto.trim().is_empty() => {
+                    gui.oraculo.ajustes.clave = texto.trim().chars().take(LARGO_CAMPO).collect();
+                    cambio = true;
+                }
+                Ok(_) => gui.avisar("No hay texto para pegar"),
+                Err(_) => gui.avisar("No pude leer el portapapeles"),
+            }
+        }
+        if !gui.oraculo.ajustes.clave.is_empty() && palabra(l, "ia_copiar", "Copiar", (x + w - 122.0, y)) {
+            l.ui.ctx().copy_text(gui.oraculo.ajustes.clave.clone());
+        }
+        gui.oraculo.ajustes.clave.retain(|c| !c.is_whitespace());
         y += 40.0;
         let pista = match gui.oraculo.modelos.len() {
             0 => "Modelo".to_string(),

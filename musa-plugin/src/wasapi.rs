@@ -15,7 +15,7 @@ use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerforma
 use windows::Win32::System::Variant::VT_LPWSTR;
 use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleObjects};
 
-use crate::motor::{a_f32, afinar_hilo, Emisor, Formato, Receptor, Senales, ARRANQUE_S};
+use crate::motor::{a_f32, Emisor, Formato, Receptor, Senales, ARRANQUE_S};
 
 const BLOQUE_MINIMO: u32 = 128;
 const COLA_MINIMA_S: f32 = 0.004;
@@ -219,7 +219,10 @@ fn correr_entrada(l: &Linea, receptor: &mut Receptor, parar: HANDLE) -> windows:
         while let Some(hay) = esperar(parar, &l.evento)? {
             while hay && (l.exclusiva || captura.GetNextPacketSize()? > 0) {
                 let (mut datos, mut cuadros, mut marcas, mut cuando) = (std::ptr::null_mut(), 0, 0, 0);
-                captura.GetBuffer(&mut datos, &mut cuadros, &mut marcas, None, Some(&mut cuando))?;
+                match captura.GetBuffer(&mut datos, &mut cuadros, &mut marcas, None, Some(&mut cuando)) {
+                    Err(e) if l.exclusiva && e.code() == AUDCLNT_E_BUFFER_ERROR => break,
+                    otro => otro?,
+                }
                 if cuadros == 0 {
                     break;
                 }
@@ -290,7 +293,6 @@ fn lanzar<W: Send + 'static>(
             None => drop(avisar.send(Err(Some(trabajo)))),
             Some(linea) => {
                 let _ = avisar.send(Ok(()));
-                afinar_hilo();
                 if correr(&linea, &mut trabajo, parar).is_err() {
                     senales.fallo.store(true, Ordering::Release);
                 }

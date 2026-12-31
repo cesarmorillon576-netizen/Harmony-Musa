@@ -1695,7 +1695,9 @@ version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
  "chrono",
+ "copypasta",
  "cpal",
+ "egui-baseview",
  "ia-flujo",
  "image",
  "musa-catalogo",
