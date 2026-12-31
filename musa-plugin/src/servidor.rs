@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, Weak};
+use std::process::Command;
 use std::thread;
 use std::time::Instant;
 
@@ -115,7 +116,33 @@ impl Servidor {
             silencio: 0.0,
         };
         let avisos = Avisos { senales: senales.clone(), frecuencia };
-        Ok(Vivo { _cliente: cliente.activate_async(avisos, audio)?, senales })
+        let cliente = cliente.activate_async(avisos, audio)?;
+        priorizar();
+        Ok(Vivo { _cliente: cliente, senales })
+    }
+}
+
+fn sin_prioridad(stat: &str) -> bool {
+    stat.rsplit_once(')').and_then(|(_, campos)| campos.split_whitespace().nth(37)) == Some("0")
+}
+
+fn priorizar() {
+    let Ok(hilos) = std::fs::read_dir("/proc/self/task") else { return };
+    for hilo in hilos.flatten() {
+        let leer = |archivo| std::fs::read_to_string(hilo.path().join(archivo)).unwrap_or_default();
+        if !leer("comm").contains("data-loop") || !sin_prioridad(&leer("stat")) {
+            continue;
+        }
+        let (proceso, hilo) = (std::process::id().to_string(), hilo.file_name());
+        let resultado = Command::new("busctl")
+            .args(["--system", "--timeout=2", "call", "org.freedesktop.RealtimeKit1", "/org/freedesktop/RealtimeKit1"])
+            .args(["org.freedesktop.RealtimeKit1", "MakeThreadRealtimeWithPID", "ttu", &proceso])
+            .arg(hilo)
+            .arg("20")
+            .output();
+        if !resultado.is_ok_and(|r| r.status.success()) {
+            eprintln!("El audio corre sin prioridad, puede haber cortes");
+        }
     }
 }
 
@@ -178,5 +205,18 @@ pub fn vigilar(pizarra: Weak<Mutex<Pizarra>>, params: Arc<MusaParams>, estado: A
         }
         drop(viva);
         thread::sleep(LATIDO);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn distingue_un_hilo_con_prioridad() {
+        let stat = |prioridad: u32, politica: u32| format!("72089 (data loop) 0) S {} {prioridad} {politica} 0 0 0", ["1"; 36].join(" "));
+        assert!(sin_prioridad(&stat(0, 0)));
+        assert!(!sin_prioridad(&stat(20, 2)));
+        assert!(!sin_prioridad(""));
     }
 }
