@@ -85,6 +85,20 @@ const INGLES: &[(&str, &str)] = &[
     ("8ª+7ªm", "Oct+m7"),
     ("8ª+7ª", "Oct+M7"),
     ("2 octavas", "2 octaves"),
+    ("Blues de medianoche", "Midnight Blues"),
+    ("Overdrive suave con reverb de resorte", "Soft overdrive with spring reverb"),
+    ("Funk de banqueta", "Sidewalk Funk"),
+    ("Limpio con ataque y un phaser lento", "Snappy clean tone with a slow phaser"),
+    ("Marea", "Tide"),
+    ("Ambiente con delay y reverb modulados", "Ambience with modulated delay and reverb"),
+    ("Toro de bronce", "Bronze Bull"),
+    ("Metal apretado para riffs con la palma", "Tight metal for palm-muted riffs"),
+    ("Sombrero de Copa", "Top Hat"),
+    ("Distorsión con medios al frente para solos y riffs", "Mid-forward distortion for solos and riffs"),
+    ("Funk Cósmico", "Cosmic Funk"),
+    ("Bajo apretado y brillante con un phaser lento", "Tight, bright bass with a slow phaser"),
+    ("Bajo Eléctrico", "Electric Bass"),
+    ("Bajo firme y redondo, listo para tocar", "Firm, round bass, ready to play"),
     ("Clásico", "Classic"),
     ("Abierto", "Open"),
     ("Brillante", "Bright"),
@@ -288,6 +302,14 @@ mod tests {
         assert!(usados.len() > 25, "{}", usados.len());
         let faltan: Vec<&String> = usados.iter().filter(|t| !listo(t)).collect();
         assert!(faltan.is_empty(), "{faltan:?}");
+    }
+
+    #[test]
+    fn los_presets_de_fabrica_tienen_ingles() {
+        for texto in crate::nuevo::DE_FABRICA {
+            let p: musa_catalogo::Preset = serde_json::from_str(texto).unwrap();
+            assert!(listo(&p.nombre) && listo(&p.descripcion), "{}", p.nombre);
+        }
     }
 
     #[test]

@@ -1,0 +1,56 @@
+{
+  "version": 2,
+  "id": "fabrica-cosmico",
+  "nombre": "Funk Cósmico",
+  "descripcion": "Bajo apretado y brillante con un phaser lento",
+  "peticion_original": "",
+  "creado": "2026-01-01T00:00:05Z",
+  "gabinete": "bajo",
+  "pedales": {
+    "puerta": {
+      "activo": true,
+      "valores": {
+        "umbral_db": -60.0,
+        "release_ms": 80.0,
+        "antisiseo": 0.2
+      }
+    },
+    "compresor": {
+      "activo": true,
+      "valores": {
+        "umbral_db": -22.0,
+        "ratio": 4.0,
+        "ataque_ms": 8.0,
+        "release_ms": 120.0,
+        "ganancia_db": 5.0
+      }
+    },
+    "eq": {
+      "activo": true,
+      "valores": {
+        "graves_db": 3.0,
+        "medios_db": -3.0,
+        "agudos_db": 4.0
+      }
+    },
+    "phaser": {
+      "activo": true,
+      "valores": {
+        "velocidad_hz": 0.3,
+        "profundidad": 0.4,
+        "realimentacion": 0.3,
+        "mezcla": 0.25
+      }
+    },
+    "reverb": {
+      "activo": true,
+      "valores": {
+        "tipo": 0.0,
+        "tamano": 0.2,
+        "amortiguacion": 0.6,
+        "mezcla": 0.08,
+        "brillo": 0.5
+      }
+    }
+  }
+}

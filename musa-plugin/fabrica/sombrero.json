@@ -1,0 +1,59 @@
+{
+  "version": 2,
+  "id": "fabrica-sombrero",
+  "nombre": "Sombrero de Copa",
+  "descripcion": "Distorsión con medios al frente para solos y riffs",
+  "peticion_original": "",
+  "creado": "2026-01-01T00:00:04Z",
+  "gabinete": "brillante",
+  "pedales": {
+    "puerta": {
+      "activo": true,
+      "valores": {
+        "antisiseo": 0.35,
+        "release_ms": 220,
+        "umbral_db": -68
+      }
+    },
+    "overdrive": {
+      "activo": true,
+      "valores": {
+        "modo": 5,
+        "ganancia_db": 13,
+        "tono": 0.5,
+        "mezcla": 1,
+        "graves_db": 1,
+        "medios_db": 6,
+        "nivel_db": 0
+      }
+    },
+    "eq": {
+      "activo": true,
+      "valores": {
+        "graves_db": 0,
+        "medios_db": 2.5,
+        "agudos_db": 0
+      }
+    },
+    "delay": {
+      "activo": true,
+      "valores": {
+        "tipo": 1,
+        "tiempo_ms": 360,
+        "realimentacion": 0.22,
+        "mezcla": 0.12,
+        "ping_pong": 0
+      }
+    },
+    "reverb": {
+      "activo": true,
+      "valores": {
+        "tipo": 1,
+        "tamano": 0.38,
+        "amortiguacion": 0.5,
+        "mezcla": 0.13,
+        "brillo": 0.5
+      }
+    }
+  }
+}

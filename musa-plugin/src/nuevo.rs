@@ -6,18 +6,23 @@ use crate::iconos;
 use crate::idioma::tr;
 use crate::presets::MAXIMO_PRESETS;
 
-const DE_FABRICA: [&str; 4] = [
+pub(crate) const DE_FABRICA: [&str; 7] = [
     include_str!("../fabrica/blues.json"),
     include_str!("../fabrica/funk.json"),
     include_str!("../fabrica/ambiente.json"),
     include_str!("../fabrica/metal.json"),
+    include_str!("../fabrica/sombrero.json"),
+    include_str!("../fabrica/cosmico.json"),
+    include_str!("../fabrica/bajo.json"),
 ];
 
 pub fn estrenar(dir: &Path) {
     if dir.exists() {
         return;
     }
-    for preset in DE_FABRICA.iter().filter_map(|texto| serde_json::from_str(texto).ok()) {
+    for mut preset in DE_FABRICA.iter().filter_map(|texto| serde_json::from_str::<Preset>(texto).ok()) {
+        preset.nombre = tr(&preset.nombre).into();
+        preset.descripcion = tr(&preset.descripcion).into();
         let _ = agregar(dir, preset, &[]);
     }
 }
@@ -78,10 +83,12 @@ mod tests {
         estrenar(&dir);
         let lista = musa_catalogo::listar_presets(&dir);
         let nombres: Vec<_> = lista.iter().map(|(_, p)| p.nombre.as_str()).collect();
-        assert_eq!(nombres, ["Blues de medianoche", "Funk de banqueta", "Marea", "Toro de bronce"]);
+        assert_eq!(nombres, ["Blues de medianoche", "Funk de banqueta", "Marea", "Toro de bronce", "Sombrero de Copa", "Funk Cósmico", "Bajo Eléctrico"]);
         for ((carpeta, preset), texto) in lista.iter().zip(DE_FABRICA) {
             assert!(carpeta.join("icono.png").exists());
-            assert_eq!(*preset, serde_json::from_str::<Preset>(texto).unwrap());
+            let mut original: Preset = serde_json::from_str(texto).unwrap();
+            musa_catalogo::preparar_preset(&mut original);
+            assert_eq!(*preset, original);
             std::fs::remove_dir_all(carpeta).unwrap();
         }
         estrenar(&dir);
