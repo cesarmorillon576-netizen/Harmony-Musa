@@ -50,7 +50,7 @@ jobs:
           paquete="Harmony-Musa-${{ matrix.nombre }}"
           mkdir -p "$paquete"
           cp -R target/bundled/"Harmony Musa".* "$paquete/"
-          cp LICENSE musa-plugin/fuentes/OFL.txt "$paquete/"
+          cp LICENSE README.md README.es.md musa-plugin/fuentes/OFL.txt "$paquete/"
           if [ "${{ matrix.nombre }}" = Linux ]; then
             cargo build --release --locked -p musa-plugin --features standalone --bin musa
             cp target/release/musa instalar.sh "$paquete/"

@@ -2,11 +2,13 @@
 
 [English](README.md)
 
-Una pedalera para guitarra y bajo, hecha en Rust. Corre sola en Linux o como plugin CLAP y VST3 en tu DAW.
+Una pedalera para guitarra y bajo, hecha en Rust. Corre sola en Linux y Windows, o como plugin CLAP y VST3 en tu DAW.
 
 ![Musa](docs/musa.png)
 
 Conectas la guitarra a la interfaz, abres Musa y tocas. Puedes armar tus sonidos a mano o pedírselos al **Oráculo**: escribes «surf con mucho eco» y te deja el preset listo para que lo ajustes.
+
+La interfaz está en español y en inglés. Musa usa el idioma de tu sistema y puedes cambiarlo en el engrane.
 
 ## Qué trae
 
@@ -17,11 +19,11 @@ Puerta → Octavador → Overdrive → Compresor → EQ → Chorus → Flanger �
 - **Overdrive:** Boost, Overdrive, Crunch, Distorsión, Fuzz y Metal.
 - **Delay:** Digital, Cinta, Reversa y Modulado.
 - **Reverb:** Sala, Placa, Resorte, Shimmer y Modulada.
-- **Octavador:** dos voces con el intervalo que quieras. Mono suena a sintetizador y Poli aguanta acordes.
+- **Octavador:** dos voces con el intervalo que quieras. Mono suena a sintetizador y sigue una nota a la vez. Poli transpone la guitarra misma, y con acordes completos todavía es experimental.
 - **Gabinetes:** cinco de guitarra y tres de bajo, para tocar directo sin amplificador.
 - **Afinador:** cromático, y puede silenciar la salida mientras afinas.
 
-Trae cuatro presets para empezar: uno de blues, uno de funk, uno ambiental y uno de metal. Musa empareja el volumen de los presets para que no pegue un brinco al cambiar de uno a otro.
+Trae siete presets para empezar: blues, funk, ambiental, metal y solista para guitarra, y dos para bajo. Musa empareja el volumen de los presets para que no pegue un brinco al cambiar de uno a otro.
 
 ## Instalar
 
@@ -37,7 +39,7 @@ Descarga tu versión desde [Releases](https://github.com/cmorillon/Harmony-Musa/
 xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/{CLAP,VST3}/Harmony\ Musa.*
 ```
 
-El plugin de Windows lo probé con Reaper. La de Mac todavía no la pruebo en una computadora real. Si algo falla, abre un [issue](https://github.com/cmorillon/Harmony-Musa/issues).
+El plugin de Windows lo probé con Reaper. La versión de Windows sin DAW es beta: todavía no la toco con una guitarra. La de Mac todavía no la pruebo en una computadora real. Si algo falla, abre un [issue](https://github.com/cmorillon/Harmony-Musa/issues).
 
 ### Reaper en Linux
 

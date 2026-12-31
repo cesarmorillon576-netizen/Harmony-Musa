@@ -2,13 +2,13 @@
 
 [Español](README.es.md)
 
-A multi-effects pedalboard for guitar and bass, written in Rust. It runs on its own on Linux, or as a CLAP and VST3 plugin in your DAW.
+A multi-effects pedalboard for guitar and bass, written in Rust. It runs on its own on Linux and Windows, or as a CLAP and VST3 plugin in your DAW.
 
 ![Musa](docs/musa.png)
 
 Plug your guitar into your interface, open Musa and play. You can build your sounds by hand or ask the **Oráculo** (oracle) for one: type "surf con mucho eco" (surf with lots of echo) and it leaves you a preset ready to tweak.
 
-The interface is in Spanish for now.
+The interface is in English and Spanish. Musa follows your system language, and you can switch it in the gear.
 
 ## What's inside
 
@@ -19,11 +19,11 @@ Gate → Octaver → Overdrive → Compressor → EQ → Chorus → Flanger → 
 - **Overdrive:** Boost, Overdrive, Crunch, Distortion, Fuzz and Metal.
 - **Delay:** Digital, Tape, Reverse and Modulated.
 - **Reverb:** Room, Plate, Spring, Shimmer and Modulated.
-- **Octaver:** two voices at any interval you like. Mono sounds like a synth and Poly handles chords.
+- **Octaver:** two voices at any interval you like. Mono sounds like a synth and follows one note at a time. Poly shifts the guitar itself, and with full chords it's still experimental.
 - **Cabinets:** five for guitar and three for bass, so you can play without an amp.
 - **Tuner:** chromatic, and it can mute the output while you tune.
 
-It comes with four presets to get you started: blues, funk, ambient and metal. Musa evens out the volume between presets so it doesn't jump when you switch.
+It comes with seven presets to get you started: blues, funk, ambient, metal and lead for guitar, and two for bass. Musa evens out the volume between presets so it doesn't jump when you switch.
 
 ## Install
 
@@ -39,7 +39,7 @@ Download your version from [Releases](https://github.com/cmorillon/Harmony-Musa/
 xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/{CLAP,VST3}/Harmony\ Musa.*
 ```
 
-I tested the Windows plugin with Reaper. I haven't tried the Mac one on a real computer yet. If something breaks, open an [issue](https://github.com/cmorillon/Harmony-Musa/issues), in English or Spanish.
+I tested the Windows plugin with Reaper. The standalone Windows version is a beta: I haven't played through it with a guitar yet. I also haven't tried the Mac one on a real computer yet. If something breaks, open an [issue](https://github.com/cmorillon/Harmony-Musa/issues), in English or Spanish.
 
 ### Reaper on Linux
 
@@ -53,7 +53,7 @@ If you use Reaper with PipeWire, open it with `pw-jack reaper` and rescan your p
 - The **+** creates a preset, by hand or with the Oráculo.
 - The gear is where you choose the AI and, in the standalone version, your audio interface.
 
-If it sounds weak, turn up **Entrada** (input). Your hardest hits should land around −12 dBFS. **Salida** (output) only changes the final volume.
+If it sounds weak, turn up **Input**. Your hardest hits should land around −12 dBFS. **Output** only changes the final volume.
 
 Each preset is saved in its own folder, in `~/.local/share/musa/presets/`. On Windows it's `%APPDATA%\musa\presets` and on Mac `~/Library/Application Support/musa/presets`.
 
