@@ -10,16 +10,26 @@ const DESDE_HZ: f32 = 40.0;
 const PRIMER_CORTE_HZ: f32 = 75.0;
 const HASTA_HZ: f32 = 3_500.0;
 const TOPE_DB: f32 = -16.0;
+const TOPE_MINIMO_DB: f32 = -40.0;
+const TOPE_BAJA_DB_S: f32 = 3.0;
+const HOLGURA_DB: f32 = 2.0;
+const NOTA_SOBRE_PISO_DB: f32 = 12.0;
 const CAIDA_S: f32 = 0.066;
 const SIN_AUDIO_S: f32 = 0.1;
 const MEMORIA_S: f32 = 0.2;
 
-#[derive(Default)]
 pub struct Publico {
     bandas: [f32; BANDAS],
     memoria: VecDeque<(f32, [f32; BANDAS])>,
     escritas: usize,
     sin_audio: f32,
+    tope_db: f32,
+}
+
+impl Default for Publico {
+    fn default() -> Self {
+        Self { bandas: [0.0; BANDAS], memoria: VecDeque::new(), escritas: 0, sin_audio: 0.0, tope_db: TOPE_MINIMO_DB }
+    }
 }
 
 fn magnitud(x: &[f32], paso: f32) -> f32 {
@@ -61,9 +71,13 @@ impl Publico {
             let junta = (fs / FS_BAJA).round().max(1.0) as usize;
             let recientes = escucha.recientes(VENTANA * junta);
             let nuevas = if recientes.iter().all(|x| *x == 0.0) { [0.0; BANDAS] } else { separar(&recientes, junta, fs) };
-            for (banda, nueva) in self.bandas.iter_mut().zip(nuevas) {
-                let db = 20.0 * (nueva * ganancia).max(1e-6).log10();
-                let altura = ((db - piso_db) / (TOPE_DB - piso_db).max(9.0)).clamp(0.0, 1.0).powf(1.6);
+            let niveles = nuevas.map(|nueva| 20.0 * (nueva * ganancia).max(1e-6).log10());
+            let fuerte = niveles.iter().copied().fold(f32::MIN, f32::max);
+            if fuerte > piso_db + NOTA_SOBRE_PISO_DB {
+                self.tope_db = (self.tope_db - TOPE_BAJA_DB_S * dt).max(fuerte + HOLGURA_DB).clamp(TOPE_MINIMO_DB, TOPE_DB);
+            }
+            for (banda, db) in self.bandas.iter_mut().zip(niveles) {
+                let altura = ((db - piso_db) / (self.tope_db - piso_db).max(9.0)).clamp(0.0, 1.0).powf(1.6);
                 *banda = banda.max(altura);
             }
         }
@@ -164,6 +178,20 @@ mod tests {
         let antes = std::time::Instant::now();
         oir(&mut publico, &escucha, &senal, FS);
         println!("{:.3} ms por cuadro", antes.elapsed().as_secs_f64() * 1000.0 / 300.0);
+    }
+
+    #[test]
+    fn tocar_quedito_tambien_los_levanta() {
+        let alto = |publico: &mut Publico, volumen: f32, segundos: f32| {
+            let senal: Vec<f32> = nota(196.0, segundos, 0.5, FS).iter().map(|x| x * volumen).collect();
+            let trazo = oir(publico, &Escucha::default(), &senal, FS);
+            trazo[trazo.len() - 30..].iter().flatten().copied().fold(0.0, f32::max)
+        };
+        assert!(alto(&mut Publico::default(), 0.06, 1.0) > 0.7);
+        let mut publico = Publico::default();
+        assert!(alto(&mut publico, 1.0, 1.0) > 0.7);
+        assert!(alto(&mut publico, 0.06, 1.0) < 0.6);
+        assert!(alto(&mut publico, 0.06, 10.0) > 0.7);
     }
 
     #[test]
