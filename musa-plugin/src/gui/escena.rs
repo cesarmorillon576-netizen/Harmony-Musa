@@ -8,6 +8,7 @@ use super::lienzo::*;
 use super::publico::{asientos, Publico};
 use super::*;
 
+const RENGLON_AUDIO: f32 = 34.0;
 const NOMBRES: [&str; PEDALES] = [
     "Puerta", "Octavador", "Overdrive", "Compresor", "EQ", "Chorus", "Flanger", "Phaser", "Trémolo", "Delay", "Reverb",
 ];
@@ -71,6 +72,7 @@ pub struct Escena {
     ultima_rueda: f32,
     arrastre: f32,
     editando_nombre: bool,
+    aparatos: [Option<f32>; 2],
 }
 
 impl Default for Escena {
@@ -104,6 +106,7 @@ impl Default for Escena {
             ultima_rueda: -9.0,
             arrastre: 0.0,
             editando_nombre: false,
+            aparatos: [None; 2],
         }
     }
 }
@@ -1397,6 +1400,11 @@ fn elegir_idioma(l: &mut Lienzo, gui: &mut EstadoGui, derecha: f32, y: f32) {
     }
 }
 
+fn repartir(total: usize, entradas: usize, salidas: usize) -> [usize; 2] {
+    let arriba = entradas.min(total.saturating_sub(salidas.min(total / 2)));
+    [arriba, salidas.min(total - arriba)]
+}
+
 fn panel_ajustes(l: &mut Lienzo, p: &Plano, e: &mut Escena, gui: &mut EstadoGui) {
     let (x, w) = (p.panel_x, p.panel_w);
     let mut y = p.y + 24.0;
@@ -1426,11 +1434,28 @@ fn panel_ajustes(l: &mut Lienzo, p: &Plano, e: &mut Escena, gui: &mut EstadoGui)
     }
     let Some(solo) = gui.solo.as_ref() else { return };
     let mut elegido = None;
-    for captura in [true, false] {
+    let caben = ((p.h - y - 112.0) / RENGLON_AUDIO).floor().max(2.0) as usize;
+    let filas = repartir(caben, solo.informe.entradas.len(), solo.informe.salidas.len());
+    for (k, captura) in [true, false].into_iter().enumerate() {
         let (lista, actual) = if captura { (&solo.informe.entradas, &solo.ajustes.entrada) } else { (&solo.informe.salidas, &solo.ajustes.salida) };
         l.texto(if captura { tr("Entrada") } else { tr("Salida") }, x, y, 20.0, Letra::Titulo, TINTA, Align2::LEFT_CENTER);
         y += 30.0;
-        for (i, d) in lista.iter().enumerate() {
+        let sobran = (lista.len() - filas[k]) as f32;
+        let alto = filas[k] as f32 * RENGLON_AUDIO;
+        let marcado = lista.iter().position(|d| actual.as_deref() == Some(d.nodo.as_str())).unwrap_or(0);
+        let mut corrido = e.aparatos[k].unwrap_or((marcado + 1).saturating_sub(filas[k]) as f32).clamp(0.0, sobran);
+        if sobran > 0.0 {
+            if !l.inactivo && l.ui.rect_contains_pointer(l.marco(x, y - 17.0, w, alto)) {
+                let rueda = l.ui.input(|i| i.raw_scroll_delta.y);
+                if rueda != 0.0 {
+                    corrido = (corrido - rueda / 30.0).clamp(0.0, sobran);
+                    e.aparatos[k] = Some(corrido);
+                }
+            }
+            let largo = (alto * filas[k] as f32 / lista.len() as f32).max(14.0);
+            l.caja(x + w + 4.0, y - 17.0 + (alto - largo) * corrido / sobran, 3.0, largo, GRANATE);
+        }
+        for (i, d) in lista.iter().enumerate().skip(corrido.round() as usize).take(filas[k]) {
             let puesto = actual.as_deref() == Some(d.nodo.as_str());
             let r = l.zona(("audio", captura, i), x, y - 16.0, w, 32.0, Sense::click());
             if puesto || r.hovered() {
@@ -1441,7 +1466,7 @@ fn panel_ajustes(l: &mut Lienzo, p: &Plano, e: &mut Escena, gui: &mut EstadoGui)
             if r.clicked() && !puesto {
                 elegido = Some((captura, d.clone()));
             }
-            y += 34.0;
+            y += RENGLON_AUDIO;
         }
         y += 14.0;
     }

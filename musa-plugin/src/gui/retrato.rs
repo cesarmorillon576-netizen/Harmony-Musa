@@ -963,3 +963,76 @@ fn la_lista_de_modelos_se_recorre_con_la_rueda() {
     }
     assert_eq!(corrido, 9.0);
 }
+
+fn con_aparatos(w: f32, h: f32, entradas: usize, salidas: usize) -> Taller {
+    let lista = |tipo: &str, n: usize| -> Vec<_> {
+        (0..n).map(|i| crate::solo::Dispositivo { nodo: format!("{tipo}{i}"), nombre: format!("Interfaz {} {tipo}", i + 1), puertos: Vec::new() }).collect()
+    };
+    let mut t = Taller::nuevo(presets_de_prueba(), Vec2::new(w, h));
+    t.gui.solo = Some(SoloGui {
+        ajustes: crate::solo::AjustesSolo { entrada: Some(format!("entrada{}", entradas - 1)), salida: Some("salida0".into()), ..Default::default() },
+        vigia: Default::default(),
+        informe: crate::vigia::Informe { entradas: lista("entrada", entradas), salidas: lista("salida", salidas), ..Default::default() },
+        escribir: None,
+    });
+    t.gui.panel = Panel::Ajustes;
+    (0..60).for_each(|_| drop(t.cuadro(0.016)));
+    t
+}
+
+fn renglones_de_audio(t: &mut Taller) -> Vec<(String, f32)> {
+    fn buscar(forma: &egui::Shape, corte: Rect, hallados: &mut Vec<(String, f32)>) {
+        match forma {
+            egui::Shape::Vec(v) => v.iter().for_each(|f| buscar(f, corte, hallados)),
+            egui::Shape::Text(texto) if texto.galley.text().starts_with("Interfaz ") => {
+                let r = texto.visual_bounding_rect();
+                assert!(corte.contains(r.center()));
+                hallados.push((texto.galley.text().to_string(), r.center().y));
+            }
+            _ => {}
+        }
+    }
+    let mut hallados = Vec::new();
+    for forma in t.cuadro(0.016).shapes {
+        buscar(&forma.shape, forma.clip_rect, &mut hallados);
+    }
+    hallados
+}
+
+#[test]
+fn muchos_aparatos_caben_y_se_alcanzan_con_la_rueda() {
+    for (w, h) in TAMANOS_GABINETE {
+        let (w, h) = (w as f32, h as f32);
+        let mut t = con_aparatos(w, h, 14, 11);
+        let vistos = renglones_de_audio(&mut t);
+        assert!(vistos.iter().all(|(_, y)| *y < h - 8.0), "{w}x{h} {vistos:?}");
+        assert!(vistos.iter().any(|(n, _)| n == "Interfaz 14 entrada"), "{w}x{h} {vistos:?}");
+        assert!(vistos.iter().any(|(n, _)| n == "Interfaz 1 salida"), "{w}x{h} {vistos:?}");
+        let y = vistos.iter().find(|(n, _)| n == "Interfaz 1 salida").unwrap().1;
+        t.eventos.push(Event::PointerMoved(Pos2::new(w * 0.85, y)));
+        t.cuadro(0.016);
+        for _ in 0..40 {
+            t.eventos.push(Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, -30.0), modifiers: Modifiers::NONE });
+            t.cuadro(0.016);
+        }
+        let vistos = renglones_de_audio(&mut t);
+        assert!(vistos.iter().any(|(n, _)| n == "Interfaz 11 salida"), "{w}x{h} {vistos:?}");
+        assert!(vistos.iter().any(|(n, _)| n == "Interfaz 14 entrada"), "{w}x{h} {vistos:?}");
+    }
+}
+
+#[test]
+fn pocos_aparatos_salen_completos() {
+    for (w, h) in TAMANOS_GABINETE {
+        assert_eq!(renglones_de_audio(&mut con_aparatos(w as f32, h as f32, 3, 2)).len(), 5, "{w}x{h}");
+    }
+}
+
+#[test]
+#[ignore]
+fn retratos_de_aparatos() {
+    for (w, h) in [(1_100.0, 700.0), (640.0, 440.0)] {
+        con_aparatos(w, h, 14, 11).retratar(&format!("/tmp/anim/aparatos-{w}.png"));
+        con_aparatos(w, h, 3, 2).retratar(&format!("/tmp/anim/pocos-{w}.png"));
+    }
+}

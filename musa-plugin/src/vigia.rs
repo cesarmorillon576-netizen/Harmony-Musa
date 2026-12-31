@@ -21,6 +21,7 @@ pub(crate) struct Pizarra {
     pub(crate) informe: Informe,
 }
 
+#[derive(Default)]
 pub struct Vigia {
     pizarra: Arc<Mutex<Pizarra>>,
 }
