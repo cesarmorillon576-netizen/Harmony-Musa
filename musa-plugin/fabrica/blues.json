@@ -44,7 +44,8 @@
         "ratio": 2.5,
         "ataque_ms": 30,
         "release_ms": 200,
-        "ganancia_db": 2
+        "ganancia_db": 2,
+        "mezcla": 1
       }
     },
     "eq": {

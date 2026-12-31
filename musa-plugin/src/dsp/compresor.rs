@@ -15,6 +15,7 @@ pub struct Compresor {
     ataque_ms: f32,
     release_ms: f32,
     ganancia: Rampa,
+    mezcla: Rampa,
     coef_release: f32,
     coef_pico: f32,
     pico: f32,
@@ -24,6 +25,8 @@ pub struct Compresor {
 
 impl Default for Compresor {
     fn default() -> Self {
+        let mut mezcla = Rampa::nueva(30.0);
+        mezcla.fijar(1.0);
         Self {
             fs: 48_000.0,
             umbral_db: -20.0,
@@ -31,6 +34,7 @@ impl Default for Compresor {
             ataque_ms: 10.0,
             release_ms: 100.0,
             ganancia: Rampa::nueva(30.0),
+            mezcla,
             coef_release: 0.0,
             coef_pico: 0.0,
             pico: 0.0,
@@ -87,6 +91,7 @@ impl Pedal for Compresor {
     fn preparar(&mut self, frecuencia: f32, _max_bloque: usize) {
         self.fs = frecuencia;
         self.ganancia.preparar(frecuencia);
+        self.mezcla.preparar(frecuencia);
         self.calcular_coeficientes();
     }
 
@@ -95,6 +100,7 @@ impl Pedal for Compresor {
         self.sosten = 0;
         self.reduccion_db = 0.0;
         self.ganancia.saltar();
+        self.mezcla.saltar();
     }
 
     fn aplicar(&mut self, valores: &BTreeMap<String, f32>) {
@@ -105,13 +111,15 @@ impl Pedal for Compresor {
         self.calcular_coeficientes();
         let ganancia = db_a_ganancia(valor(valores, "ganancia_db", 0.0).clamp(0.0, 24.0));
         self.ganancia.objetivo(ganancia);
+        self.mezcla.objetivo(valor(valores, "mezcla", 1.0).clamp(0.0, 1.0));
     }
 
     fn procesar(&mut self, izq: &mut [f32], der: &mut [f32]) {
         for (l, r) in izq.iter_mut().zip(der.iter_mut()) {
             self.seguir_pico(l.abs().max(r.abs()));
             self.mover_reduccion();
-            let g = db_a_ganancia(-self.reduccion_db) * self.ganancia.siguiente();
+            let mezcla = self.mezcla.siguiente();
+            let g = db_a_ganancia(-self.reduccion_db) * self.ganancia.siguiente() * mezcla + (1.0 - mezcla);
             *l *= g;
             *r *= g;
         }
@@ -191,6 +199,26 @@ mod tests {
             &mut Compresor::default(),
             &[("umbral_db", -30.0), ("ratio", 1.0), ("ganancia_db", 0.0)],
         );
+    }
+
+    #[test]
+    fn la_mezcla_va_del_original_al_comprimido() {
+        let entrada = cuerda(110.0, 0.5, 0.0, 24_000, 48_000.0);
+        let pasar = |mezcla: Option<f32>| {
+            let mut valores = TIPICO.to_vec();
+            valores.extend(mezcla.map(|m| ("mezcla", m)));
+            let mut pedal = Compresor::default();
+            listo(&mut pedal, 48_000.0, &valores);
+            let (mut izq, mut der) = (entrada.clone(), entrada.clone());
+            procesar(&mut pedal, &mut izq, &mut der, 64);
+            izq
+        };
+        let comprimido = pasar(None);
+        assert_eq!(pasar(Some(1.0)), comprimido);
+        assert_eq!(pasar(Some(0.0)), entrada);
+        for ((m, seco), mojado) in pasar(Some(0.5)).iter().zip(&entrada).zip(&comprimido) {
+            assert!((m - 0.5 * (seco + mojado)).abs() < 1e-6);
+        }
     }
 
     #[test]
