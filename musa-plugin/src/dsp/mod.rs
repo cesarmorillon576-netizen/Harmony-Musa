@@ -40,6 +40,10 @@ pub fn db_a_ganancia(db: f32) -> f32 {
     10f32.powf(db / 20.0)
 }
 
+pub fn avanzar(indice: usize, largo: usize) -> usize {
+    if indice + 1 == largo { 0 } else { indice + 1 }
+}
+
 pub fn pico_de(izq: &[f32], der: &[f32]) -> f32 {
     izq.iter().chain(der).fold(0.0, |m, x| m.max(x.abs()))
 }

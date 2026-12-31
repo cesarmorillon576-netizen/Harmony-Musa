@@ -4,7 +4,7 @@ use std::f32::consts::{PI, TAU};
 use super::biquad::{Biquad, Forma};
 use super::chorus::leer_interpolado;
 use super::granos::{Cabeza, Granos};
-use super::{valor, Pedal, Rampa};
+use super::{avanzar, valor, Pedal, Rampa};
 
 const COMBS: [usize; 8] = [1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617];
 const ALLPASS: [usize; 4] = [556, 441, 341, 225];
@@ -38,7 +38,7 @@ impl Comb {
         let salida = self.buffer[self.indice];
         self.filtro = salida * (1.0 - amortiguacion) + self.filtro * amortiguacion;
         self.buffer[self.indice] = x + self.filtro * realimentacion;
-        self.indice = (self.indice + 1) % self.buffer.len();
+        self.indice = avanzar(self.indice, self.buffer.len());
         salida
     }
 }
@@ -54,7 +54,7 @@ impl Difusor {
         let guardado = self.buffer[self.indice];
         let salida = guardado - x;
         self.buffer[self.indice] = x + guardado * 0.5;
-        self.indice = (self.indice + 1) % self.buffer.len();
+        self.indice = avanzar(self.indice, self.buffer.len());
         salida
     }
 }
@@ -72,15 +72,16 @@ impl Linea {
 
     fn leer(&self, retardo: usize) -> f32 {
         let largo = self.buffer.len();
-        self.buffer[(self.indice + largo - retardo.min(largo - 1)) % largo]
+        let retardo = retardo.min(largo - 1);
+        self.buffer[if self.indice >= retardo { self.indice - retardo } else { self.indice + largo - retardo }]
     }
 
     fn salida(&self) -> f32 {
-        self.leer(self.buffer.len() - 1)
+        self.buffer[avanzar(self.indice, self.buffer.len())]
     }
 
     fn escribir(&mut self, x: f32) {
-        self.indice = (self.indice + 1) % self.buffer.len();
+        self.indice = avanzar(self.indice, self.buffer.len());
         self.buffer[self.indice] = x;
     }
 
@@ -460,9 +461,7 @@ impl Pedal for Reverb {
     }
 
     fn reiniciar(&mut self) {
-        for tipo in [Tipo::Sala, Tipo::Placa, Tipo::Resorte, Tipo::Shimmer, Tipo::Modulada] {
-            self.limpiar(tipo);
-        }
+        self.limpiar(self.pedido);
         for rampa in [&mut self.tamano, &mut self.amortiguacion, &mut self.mezcla, &mut self.brillo] {
             rampa.saltar();
         }

@@ -103,6 +103,7 @@ struct Compensacion {
     objetivo_db: f32,
     paso_bajada: f32,
     paso_subida: f32,
+    ganancia: f32,
 }
 
 impl Compensacion {
@@ -112,6 +113,7 @@ impl Compensacion {
             objetivo_db: 0.0,
             paso_bajada: 1.0,
             paso_subida: 1.0,
+            ganancia: 1.0,
         }
     }
 
@@ -119,6 +121,7 @@ impl Compensacion {
         self.paso_bajada = RANGO_COMPENSACION_DB / (BAJADA_MS / 1000.0 * fs);
         self.paso_subida = RANGO_COMPENSACION_DB / (SUBIDA_MS / 1000.0 * fs);
         self.actual_db = self.objetivo_db;
+        self.ganancia = super::db_a_ganancia(self.actual_db);
     }
 
     fn siguiente(&mut self) -> f32 {
@@ -127,8 +130,11 @@ impl Compensacion {
             self.actual_db = (self.actual_db - self.paso_bajada).max(self.objetivo_db);
         } else if diferencia > 0.0 {
             self.actual_db = (self.actual_db + self.paso_subida).min(self.objetivo_db);
+        } else {
+            return self.ganancia;
         }
-        super::db_a_ganancia(self.actual_db)
+        self.ganancia = super::db_a_ganancia(self.actual_db);
+        self.ganancia
     }
 }
 

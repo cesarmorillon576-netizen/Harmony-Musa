@@ -188,6 +188,7 @@ pub struct Gabinete {
     previa: Bocina,
     pedido: Modelo,
     fundido: Rampa,
+    gemelos: bool,
 }
 
 impl Default for Gabinete {
@@ -195,7 +196,7 @@ impl Default for Gabinete {
         let bocina = Bocina::nueva(Modelo::Guitarra, 48_000.0);
         let mut fundido = Rampa::nueva(30.0);
         fundido.fijar(1.0);
-        Self { fs: 48_000.0, actual: bocina, previa: bocina, pedido: Modelo::Guitarra, fundido }
+        Self { fs: 48_000.0, actual: bocina, previa: bocina, pedido: Modelo::Guitarra, fundido, gemelos: true }
     }
 }
 
@@ -220,6 +221,7 @@ impl Pedal for Gabinete {
     fn reiniciar(&mut self) {
         self.actual = Bocina::nueva(self.pedido, self.fs);
         self.fundido.fijar(1.0);
+        self.gemelos = true;
     }
 
     fn aplicar(&mut self, valores: &BTreeMap<String, f32>) {
@@ -230,15 +232,24 @@ impl Pedal for Gabinete {
 
     fn procesar(&mut self, izq: &mut [f32], der: &mut [f32]) {
         self.cambiar();
+        let iguales = izq == der;
+        if self.gemelos && !iguales {
+            self.actual.filtros[1] = self.actual.filtros[0];
+            self.previa.filtros[1] = self.previa.filtros[0];
+        }
+        self.gemelos &= iguales;
         for (l, r) in izq.iter_mut().zip(der.iter_mut()) {
             let m = self.fundido.siguiente();
-            for (canal, muestra) in [l, r].into_iter().enumerate() {
+            for (canal, muestra) in [&mut *l, &mut *r].into_iter().take(if self.gemelos { 1 } else { 2 }).enumerate() {
                 let x = *muestra;
                 *muestra = self.actual.pasar(canal, x);
                 if m < 1.0 {
                     let vieja = self.previa.pasar(canal, x);
                     *muestra = vieja + (*muestra - vieja) * m;
                 }
+            }
+            if self.gemelos {
+                *r = *l;
             }
         }
     }

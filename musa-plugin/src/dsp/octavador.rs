@@ -78,7 +78,6 @@ pub struct Octavador {
     coef_tono: f32,
     granos: Granos,
     voces: [Voz; 2],
-    intervalos: [i32; 2],
     niveles: [Rampa; 2],
     directo: Rampa,
 }
@@ -99,7 +98,6 @@ impl Default for Octavador {
             coef_tono: 0.0,
             granos: Granos::default(),
             voces: [Voz::default(), Voz::default()],
-            intervalos: [-12, 12],
             niveles: [Rampa::nueva(30.0), Rampa::nueva(30.0)],
             directo: Rampa::nueva(30.0),
         }
@@ -127,9 +125,8 @@ impl Octavador {
     }
 
     fn poli(&mut self, voz: usize, x: f32) -> f32 {
-        let razon = 2f32.powf(self.intervalos[voz] as f32 / 12.0);
         let v = &mut self.voces[voz];
-        let suma = self.granos.leer(&mut v.cabeza, razon);
+        let suma = self.granos.leer(&mut v.cabeza, v.razon_meta);
         let granos = v.granos.siguiente();
         x + (suma - x) * granos
     }
@@ -177,11 +174,11 @@ impl Pedal for Octavador {
 
     fn aplicar(&mut self, valores: &BTreeMap<String, f32>) {
         let poli = valor(valores, "tipo", 0.0) >= 0.5;
-        self.intervalos = [
+        let intervalos = [
             valor(valores, "intervalo_1", -12.0).round().clamp(-24.0, 24.0) as i32,
             valor(valores, "intervalo_2", 12.0).round().clamp(-24.0, 24.0) as i32,
         ];
-        for (voz, intervalo) in self.voces.iter_mut().zip(self.intervalos) {
+        for (voz, intervalo) in self.voces.iter_mut().zip(intervalos) {
             voz.poli.objetivo(if poli { 1.0 } else { 0.0 });
             voz.razon_meta = 2f32.powf(intervalo as f32 / 12.0);
             voz.granos.objetivo(if intervalo == 0 { 0.0 } else { 1.0 });

@@ -20,6 +20,7 @@ pub struct Eq {
     actuales: [f32; 3],
     cruces: [f32; 2],
     bandas: [f32; 3],
+    gemelos: bool,
 }
 
 impl Eq {
@@ -69,6 +70,7 @@ impl Pedal for Eq {
             .iter_mut()
             .flatten()
             .for_each(Biquad::reiniciar);
+        self.gemelos = true;
     }
 
     fn aplicar(&mut self, valores: &BTreeMap<String, f32>) {
@@ -79,6 +81,11 @@ impl Pedal for Eq {
 
     fn procesar(&mut self, izq: &mut [f32], der: &mut [f32]) {
         self.medir_desde_cero();
+        let iguales = izq == der;
+        if self.gemelos && !iguales {
+            self.filtros[1] = self.filtros[0];
+        }
+        self.gemelos &= iguales;
         for (bloque_izq, bloque_der) in izq
             .chunks_mut(BLOQUE_CONTROL)
             .zip(der.chunks_mut(BLOQUE_CONTROL))
@@ -91,12 +98,15 @@ impl Pedal for Eq {
                 });
                 self.configurar(siguiente);
             }
-            for (canal, muestras) in [&mut *bloque_izq, bloque_der].into_iter().enumerate() {
+            for (canal, muestras) in [&mut *bloque_izq, &mut *bloque_der].into_iter().take(if self.gemelos { 1 } else { 2 }).enumerate() {
                 for x in muestras.iter_mut() {
                     *x = self.filtros[canal]
                         .iter_mut()
                         .fold(*x, |s, f| f.procesar(s));
                 }
+            }
+            if self.gemelos {
+                bloque_der.copy_from_slice(bloque_izq);
             }
             self.medir(bloque_izq);
         }

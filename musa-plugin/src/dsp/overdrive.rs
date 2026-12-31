@@ -64,6 +64,7 @@ impl Caracter {
 #[derive(Default, Clone, Copy)]
 struct TanhSuave {
     previo: f64,
+    integral: Option<f64>,
 }
 
 fn integral_tanh(x: f64) -> f64 {
@@ -77,10 +78,13 @@ impl TanhSuave {
         let anterior = self.previo;
         self.previo = x;
         let diferencia = x - anterior;
+        let integral = self.integral.take();
         let salida = if diferencia.abs() < 1e-5 {
             (0.5 * (x + anterior)).tanh()
         } else {
-            (integral_tanh(x) - integral_tanh(anterior)) / diferencia
+            let actual = integral_tanh(x);
+            self.integral = Some(actual);
+            (actual - integral.unwrap_or_else(|| integral_tanh(anterior))) / diferencia
         };
         salida as f32
     }

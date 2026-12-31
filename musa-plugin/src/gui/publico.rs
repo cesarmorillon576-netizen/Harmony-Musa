@@ -59,7 +59,8 @@ impl Publico {
         self.bandas.iter_mut().for_each(|b| *b *= caida);
         if self.sin_audio < SIN_AUDIO_S {
             let junta = (fs / FS_BAJA).round().max(1.0) as usize;
-            let nuevas = separar(&escucha.recientes(VENTANA * junta), junta, fs);
+            let recientes = escucha.recientes(VENTANA * junta);
+            let nuevas = if recientes.iter().all(|x| *x == 0.0) { [0.0; BANDAS] } else { separar(&recientes, junta, fs) };
             for (banda, nueva) in self.bandas.iter_mut().zip(nuevas) {
                 let db = 20.0 * (nueva * ganancia).max(1e-6).log10();
                 let altura = ((db - piso_db) / (TOPE_DB - piso_db).max(9.0)).clamp(0.0, 1.0).powf(1.6);
