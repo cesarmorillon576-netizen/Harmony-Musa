@@ -1396,8 +1396,8 @@ fn panel_ajustes(l: &mut Lienzo, p: &Plano, e: &mut Escena, gui: &mut EstadoGui)
     if let Some(texto) = &solo.informe.aviso {
         let (texto, tam) = l.ajustado(texto, w, 14.0, 11.0, Letra::Texto);
         l.texto(&texto, x, y, tam, Letra::Texto, GRANATE, Align2::LEFT_CENTER);
-    } else if let Some(ms) = solo.informe.retraso_ms {
-        l.texto(&format!("Retraso aproximado: {ms:.0} ms"), x, y, 14.0, Letra::Texto, SEPIA, Align2::LEFT_CENTER);
+    } else if let Some([total, entrada, salida]) = solo.informe.retraso_ms {
+        l.texto(&format!("Retraso: {total:.0} ms (entrada {entrada:.0}, salida {salida:.0})"), x, y, 14.0, Letra::Texto, SEPIA, Align2::LEFT_CENTER);
     }
     if let Some((captura, d)) = elegido {
         solo_elegir(gui, captura, d);

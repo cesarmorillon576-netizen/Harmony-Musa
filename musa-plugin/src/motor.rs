@@ -1,3 +1,4 @@
+use std::any::Any;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -5,7 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{BufferSize, Device, FromSample, Host, SampleFormat, SizedSample, Stream, StreamConfig, SupportedStreamConfig};
+use cpal::{BufferSize, Device, FromSample, Host, SampleFormat, SizedSample, StreamConfig, SupportedStreamConfig};
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::params::MusaParams;
@@ -19,7 +20,9 @@ const CUADROS: usize = 1 << 14;
 const FUNDIDO: f32 = 1.0 / 256.0;
 const CALLADO: Duration = Duration::from_secs(2);
 const SILENCIO_S: f32 = 3.0;
+const PRUEBA: Duration = Duration::from_secs(10);
 const MARGEN_S: f64 = 0.002;
+pub(crate) const ARRANQUE_S: f64 = 3.0;
 const EXCESO_S: f64 = 0.020;
 const AJUSTE_MAXIMO: f64 = 0.002;
 
@@ -42,6 +45,7 @@ struct Lector {
     margen: f64,
     minimo: f64,
     contadas: usize,
+    leidas: usize,
     listo: bool,
     volumen: f32,
 }
@@ -59,6 +63,7 @@ impl Lector {
             margen: fs_entrada * MARGEN_S,
             minimo: f64::INFINITY,
             contadas: 0,
+            leidas: 0,
             listo: false,
             volumen: 0.0,
         }
@@ -75,7 +80,9 @@ impl Lector {
     }
 
     fn vaciado(&mut self, faltan: f64) {
-        self.margen = (self.margen + faltan + self.fs_entrada * MARGEN_S).min(self.reserva());
+        if self.leidas as f64 > self.fs_salida * ARRANQUE_S {
+            self.margen = (self.margen + faltan + self.fs_entrada * MARGEN_S).min(self.reserva());
+        }
         self.minimo = f64::INFINITY;
         self.contadas = 0;
         self.ajuste = 0.0;
@@ -130,6 +137,7 @@ impl Lector {
             self.fase += paso;
         }
         self.contadas += izq.len();
+        self.leidas = self.leidas.saturating_add(izq.len());
         if self.contadas as f64 >= self.fs_salida {
             self.corregir();
         }
@@ -140,7 +148,7 @@ impl Lector {
     }
 }
 
-fn afinar_hilo() {
+pub(crate) fn afinar_hilo() {
     #[cfg(windows)]
     unsafe {
         let mut tarea = 0;
@@ -189,23 +197,125 @@ fn dejar_salir<T: SizedSample + FromSample<f32>>(cuadros: &mut [T], canales: usi
     }
 }
 
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy)]
+pub(crate) enum Formato {
+    F32,
+    I16,
+    I24,
+    I32,
+}
+
+#[cfg(any(windows, test))]
+impl Formato {
+    pub(crate) fn bytes(self) -> usize {
+        match self {
+            Self::I16 => 2,
+            Self::I24 => 3,
+            Self::F32 | Self::I32 => 4,
+        }
+    }
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn a_f32(bytes: &[u8], formato: Formato, muestras: &mut Vec<f32>) {
+    let entero = |b: &[u8]| b.iter().rev().fold(0u32, |v, x| v << 8 | u32::from(*x)) << (32 - 8 * b.len());
+    muestras.clear();
+    muestras.extend(bytes.chunks_exact(formato.bytes()).map(|b| match formato {
+        Formato::F32 => f32::from_bits(entero(b)),
+        _ => (f64::from(entero(b) as i32) / 2_147_483_648.0) as f32,
+    }));
+}
+
 #[derive(Default)]
-struct Senales {
-    fallo: AtomicBool,
+pub(crate) struct Senales {
+    pub(crate) fallo: AtomicBool,
     vueltas_entrada: AtomicU32,
     vueltas_salida: AtomicU32,
     espera_entrada: AtomicU32,
     silencio: AtomicU32,
     bloque: Arc<AtomicU32>,
     retraso: AtomicU32,
+    bloque_ms: AtomicU32,
+    salida_ms: AtomicU32,
 }
 
+pub(crate) struct Receptor {
+    cola: Producer<[f32; 2]>,
+    senales: Arc<Senales>,
+    fs: f32,
+    silencio: f32,
+    afinado: bool,
+}
+
+impl Receptor {
+    pub(crate) fn tomar<T: SizedSample>(&mut self, datos: &[T], canales: usize, espera: f32)
+    where
+        f32: FromSample<T>,
+    {
+        if !std::mem::replace(&mut self.afinado, true) {
+            afinar_hilo();
+        }
+        let cuadros = datos.len() / canales;
+        let bloque = cuadros as f32 / self.fs;
+        self.silencio = if dejar_entrar(datos, canales, &mut self.cola) { 0.0 } else { self.silencio + bloque };
+        let s = &self.senales;
+        s.espera_entrada.store(((espera - bloque).max(0.0) * 1000.0).to_bits(), Ordering::Relaxed);
+        s.bloque_ms.store((bloque * 1000.0).to_bits(), Ordering::Relaxed);
+        s.bloque.fetch_max(cuadros as u32, Ordering::Relaxed);
+        s.silencio.store(self.silencio.to_bits(), Ordering::Relaxed);
+        s.vueltas_entrada.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+pub(crate) struct Emisor {
+    lector: Option<Lector>,
+    procesador: Procesador,
+    senales: Arc<Senales>,
+    izq: Vec<f32>,
+    der: Vec<f32>,
+    afinado: bool,
+}
+
+impl Emisor {
+    pub(crate) fn llenar<T: SizedSample + FromSample<f32>>(&mut self, datos: &mut [T], canales: usize, espera: f32) {
+        if !std::mem::replace(&mut self.afinado, true) {
+            afinar_hilo();
+        }
+        sin_denormales();
+        let espera = espera * 1000.0;
+        let guardado = self.lector.as_ref().map_or(0.0, Lector::retraso_ms);
+        let entrada = f32::from_bits(self.senales.espera_entrada.load(Ordering::Relaxed));
+        self.senales.retraso.store((espera + guardado + entrada).to_bits(), Ordering::Relaxed);
+        self.senales.salida_ms.store(espera.to_bits(), Ordering::Relaxed);
+        self.senales.vueltas_salida.fetch_add(1, Ordering::Relaxed);
+        for trozo in datos.chunks_mut(CUADROS * canales) {
+            let n = trozo.len() / canales;
+            let (izq, der) = (&mut self.izq[..n], &mut self.der[..n]);
+            match &mut self.lector {
+                Some(lector) => lector.leer(izq, der),
+                None => {
+                    izq.fill(0.0);
+                    der.fill(0.0);
+                }
+            }
+            for (izq, der) in izq.chunks_mut(BLOQUE).zip(der.chunks_mut(BLOQUE)) {
+                self.procesador.procesar(izq, der);
+            }
+            dejar_salir(trozo, canales, izq, der);
+        }
+    }
+}
+
+type Abierto = Box<dyn Any>;
+
 struct Audio {
-    _entrada: Option<Stream>,
-    _salida: Stream,
+    _entrada: Option<Abierto>,
+    _salida: Abierto,
     senales: Arc<Senales>,
     eleccion: (Option<String>, String),
     vistas: [(u32, Instant); 2],
+    desde: Instant,
 }
 
 impl Audio {
@@ -261,79 +371,62 @@ fn configs_entrada(aparato: &Device, fs: cpal::SampleRate) -> Vec<SupportedStrea
     misma.map(|c| c.with_sample_rate(fs)).into_iter().chain([base]).collect()
 }
 
-fn abrir_entrada(aparato: &Device, config: &SupportedStreamConfig, fs: cpal::SampleRate, senales: &Arc<Senales>) -> Option<(Stream, Lector)> {
-    let (mut productor, consumidor) = RingBuffer::new(COLA);
-    let lector = Lector::nuevo(consumidor, senales.bloque.clone(), f64::from(config.sample_rate().0), f64::from(fs.0));
+fn abrir_entrada(aparato: &(String, Device), config: &SupportedStreamConfig, fs: cpal::SampleRate, senales: &Arc<Senales>, _rapido: bool) -> Option<(Abierto, Lector)> {
+    let preparar = || {
+        let (cola, consumidor) = RingBuffer::new(COLA);
+        let lector = Lector::nuevo(consumidor, senales.bloque.clone(), f64::from(config.sample_rate().0), f64::from(fs.0));
+        let receptor = Receptor { cola, senales: senales.clone(), fs: config.sample_rate().0 as f32, silencio: 0.0, afinado: false };
+        (receptor, lector)
+    };
+    #[cfg(windows)]
+    if _rapido {
+        let (receptor, lector) = preparar();
+        if let Some(flujo) = crate::wasapi::entrada(&aparato.0, config.sample_rate().0, receptor, senales) {
+            return Some((Box::new(flujo), lector));
+        }
+    }
+    let (mut receptor, lector) = preparar();
     let canales = usize::from(config.channels()).max(1);
-    let fs_entrada = config.sample_rate().0 as f32;
-    let (medidas, fallas) = (senales.clone(), senales.clone());
-    let mut afinado = false;
-    let mut silencio = 0.0;
+    let fallas = senales.clone();
     let flujo = flujo(config);
-    let stream = segun_formato!(config.sample_format(), T => aparato.build_input_stream(
+    let stream = segun_formato!(config.sample_format(), T => aparato.1.build_input_stream(
         &flujo,
         move |datos: &[T], info: &cpal::InputCallbackInfo| {
-            if !std::mem::replace(&mut afinado, true) {
-                afinar_hilo();
-            }
             let marca = info.timestamp();
-            let espera = marca.callback.duration_since(&marca.capture).unwrap_or_default().as_secs_f32();
-            let bloque = (datos.len() / canales) as f32 / fs_entrada;
-            medidas.espera_entrada.store(((espera - bloque).max(0.0) * 1000.0).to_bits(), Ordering::Relaxed);
-            medidas.vueltas_entrada.fetch_add(1, Ordering::Relaxed);
-            medidas.bloque.fetch_max((datos.len() / canales) as u32, Ordering::Relaxed);
-            silencio = if dejar_entrar(datos, canales, &mut productor) { 0.0 } else { silencio + bloque };
-            medidas.silencio.store(silencio.to_bits(), Ordering::Relaxed);
+            receptor.tomar(datos, canales, marca.callback.duration_since(&marca.capture).unwrap_or_default().as_secs_f32());
         },
         move |_| fallas.fallo.store(true, Ordering::Release),
         None,
     ))
     .ok()?;
     stream.play().ok()?;
-    Some((stream, lector))
+    Some((Box::new(stream), lector))
 }
 
-fn abrir_salida(aparato: &Device, config: &SupportedStreamConfig, mut lector: Option<Lector>, mut procesador: Procesador, senales: &Arc<Senales>) -> Option<Stream> {
+fn abrir_salida(aparato: &(String, Device), config: &SupportedStreamConfig, emisor: Emisor, senales: &Arc<Senales>, _rapido: bool) -> Option<Abierto> {
+    let mut emisor = emisor;
+    #[cfg(windows)]
+    if _rapido {
+        emisor = match crate::wasapi::salida(&aparato.0, config.sample_rate().0, emisor, senales) {
+            Ok(flujo) => return Some(Box::new(flujo)),
+            Err(devuelto) => devuelto?,
+        };
+    }
     let canales = usize::from(config.channels()).max(1);
-    let (medidas, fallas) = (senales.clone(), senales.clone());
-    let (mut izq, mut der) = (vec![0.0f32; CUADROS], vec![0.0f32; CUADROS]);
-    let mut afinado = false;
+    let fallas = senales.clone();
     let flujo = flujo(config);
-    let stream = segun_formato!(config.sample_format(), T => aparato.build_output_stream(
+    let stream = segun_formato!(config.sample_format(), T => aparato.1.build_output_stream(
         &flujo,
         move |datos: &mut [T], info: &cpal::OutputCallbackInfo| {
-            if !std::mem::replace(&mut afinado, true) {
-                afinar_hilo();
-            }
-            sin_denormales();
-            medidas.vueltas_salida.fetch_add(1, Ordering::Relaxed);
             let marca = info.timestamp();
-            let espera = marca.playback.duration_since(&marca.callback).unwrap_or_default().as_secs_f32() * 1000.0;
-            let guardado = lector.as_ref().map_or(0.0, Lector::retraso_ms);
-            let entrada = f32::from_bits(medidas.espera_entrada.load(Ordering::Relaxed));
-            medidas.retraso.store((espera + guardado + entrada).to_bits(), Ordering::Relaxed);
-            for trozo in datos.chunks_mut(CUADROS * canales) {
-                let n = trozo.len() / canales;
-                let (izq, der) = (&mut izq[..n], &mut der[..n]);
-                match &mut lector {
-                    Some(lector) => lector.leer(izq, der),
-                    None => {
-                        izq.fill(0.0);
-                        der.fill(0.0);
-                    }
-                }
-                for (izq, der) in izq.chunks_mut(BLOQUE).zip(der.chunks_mut(BLOQUE)) {
-                    procesador.procesar(izq, der);
-                }
-                dejar_salir(trozo, canales, izq, der);
-            }
+            emisor.llenar(datos, canales, marca.playback.duration_since(&marca.callback).unwrap_or_default().as_secs_f32());
         },
         move |_| fallas.fallo.store(true, Ordering::Release),
         None,
     ))
     .ok()?;
     stream.play().ok()?;
-    Some(stream)
+    Some(Box::new(stream))
 }
 
 fn aparatos(host: &Host, captura: bool) -> Vec<(String, Device)> {
@@ -357,19 +450,20 @@ pub fn salida_del_sistema() -> Option<String> {
     a_salvo(|| cpal::default_host().default_output_device()?.name().ok())
 }
 
-fn abrir(entradas: &[(String, Device)], salidas: &[(String, Device)], eleccion: (Option<String>, String), params: &Arc<MusaParams>, estado: &Arc<Estado>) -> Option<(Audio, bool)> {
-    let salida = &salidas.iter().find(|(n, _)| *n == eleccion.1)?.1;
-    let config = salida.default_output_config().ok()?;
+fn abrir(entradas: &[(String, Device)], salidas: &[(String, Device)], eleccion: (Option<String>, String), params: &Arc<MusaParams>, estado: &Arc<Estado>, rapido: bool) -> Option<(Audio, bool)> {
+    let salida = salidas.iter().find(|(n, _)| *n == eleccion.1)?;
+    let config = salida.1.default_output_config().ok()?;
     let senales = Arc::new(Senales::default());
     let aparato = eleccion.0.as_ref().and_then(|e| entradas.iter().find(|(n, _)| n == e));
     let (entrada, lector) = aparato
-        .and_then(|(_, a)| configs_entrada(a, config.sample_rate()).iter().find_map(|c| abrir_entrada(a, c, config.sample_rate(), &senales)))
+        .and_then(|a| configs_entrada(&a.1, config.sample_rate()).iter().find_map(|c| abrir_entrada(a, c, config.sample_rate(), &senales, rapido)))
         .unzip();
     let conectada = entrada.is_some() || aparato.is_none();
     let mut procesador = Procesador::nuevo(params.clone(), estado.clone());
     procesador.preparar(config.sample_rate().0 as f32, BLOQUE);
-    let stream = abrir_salida(salida, &config, lector, procesador, &senales)?;
-    Some((Audio { _entrada: entrada, _salida: stream, senales, eleccion, vistas: [(0, Instant::now()); 2] }, conectada))
+    let emisor = Emisor { lector, procesador, senales: senales.clone(), izq: vec![0.0; CUADROS], der: vec![0.0; CUADROS], afinado: false };
+    let stream = abrir_salida(salida, &config, emisor, &senales, rapido)?;
+    Some((Audio { _entrada: entrada, _salida: stream, senales, eleccion, vistas: [(0, Instant::now()); 2], desde: Instant::now() }, conectada))
 }
 
 fn a_salvo<T>(tarea: impl FnOnce() -> Option<T>) -> Option<T> {
@@ -386,6 +480,7 @@ pub(crate) fn vigilar(pizarra: Weak<Mutex<Pizarra>>, params: Arc<MusaParams>, es
     let mut ultima: Option<(Instant, bool)> = None;
     let mut conectada = true;
     let mut en_silencio = false;
+    let mut rapido = true;
     loop {
         let Some(viva) = pizarra.upgrade() else { return };
         let fallo = audio.as_mut().is_some_and(Audio::detenido);
@@ -405,10 +500,12 @@ pub(crate) fn vigilar(pizarra: Weak<Mutex<Pizarra>>, params: Arc<MusaParams>, es
             let sin_entrada = entrada.as_ref().is_some_and(|e| !esta(&entradas, e));
             let sin_salida = salida.as_ref().is_some_and(|s| !esta(&salidas, s));
             let quiero = salida.or_else(salida_del_sistema).filter(|s| esta(&salidas, s)).map(|s| (entrada.clone().filter(|_| !sin_entrada), s));
-            if fallo || !conectada || audio.as_ref().map(|a| &a.eleccion) != quiero.as_ref() {
+            let otra = audio.as_ref().map(|a| &a.eleccion) != quiero.as_ref();
+            if fallo || !conectada || otra {
+                rapido = if otra { true } else { rapido && !(fallo && audio.as_ref().is_some_and(|a| a.desde.elapsed() < PRUEBA)) };
                 audio = None;
                 conectada = true;
-                if let Some((nuevo, bien)) = quiero.and_then(|q| a_salvo(|| abrir(&entradas, &salidas, q, &params, &estado))) {
+                if let Some((nuevo, bien)) = quiero.and_then(|q| a_salvo(|| abrir(&entradas, &salidas, q, &params, &estado, rapido))) {
                     audio = Some(nuevo);
                     conectada = bien;
                 }
@@ -424,8 +521,9 @@ pub(crate) fn vigilar(pizarra: Weak<Mutex<Pizarra>>, params: Arc<MusaParams>, es
             }
         }
         if let (Some(a), Ok(mut p)) = (&audio, viva.lock()) {
-            let retraso = f32::from_bits(a.senales.retraso.load(Ordering::Relaxed));
-            p.informe.retraso_ms = (a.eleccion.0.is_some() && conectada).then_some(retraso);
+            let s = &a.senales;
+            let tiempos = [&s.retraso, &s.bloque_ms, &s.salida_ms].map(|t| f32::from_bits(t.load(Ordering::Relaxed)));
+            p.informe.retraso_ms = (a.eleccion.0.is_some() && conectada).then_some(tiempos);
         }
         drop(viva);
         thread::sleep(LATIDO);
@@ -540,6 +638,37 @@ mod tests {
             lector.leer(&mut izq, &mut der);
         }
         assert_eq!(izq[255], 0.5);
+    }
+
+    #[test]
+    fn entiende_los_formatos_de_las_interfaces() {
+        let mut m = Vec::new();
+        a_f32(&(-16_384i16).to_le_bytes(), Formato::I16, &mut m);
+        assert_eq!(m, [-0.5]);
+        a_f32(&[0, 0, 0x40, 0, 0, 0x80], Formato::I24, &mut m);
+        assert_eq!(m, [0.5, -1.0]);
+        a_f32(&(1i32 << 29).to_le_bytes(), Formato::I32, &mut m);
+        assert_eq!(m, [0.25]);
+        a_f32(&(-0.3f32).to_le_bytes(), Formato::F32, &mut m);
+        assert_eq!(m, [-0.3]);
+    }
+
+    #[test]
+    fn un_tropiezo_al_arrancar_no_deja_retraso() {
+        let margen_tras_tropiezo = |vueltas: usize| {
+            let (mut productor, consumidor) = RingBuffer::new(COLA);
+            let mut lector = Lector::nuevo(consumidor, Arc::new(AtomicU32::new(480)), FS, FS);
+            let (mut izq, mut der) = ([0.0; 480], [0.0; 480]);
+            for k in 0..vueltas + 10 {
+                if k < vueltas {
+                    (0..480).for_each(|_| productor.push([0.5; 2]).unwrap());
+                }
+                lector.leer(&mut izq, &mut der);
+            }
+            lector.margen
+        };
+        assert_eq!(margen_tras_tropiezo(50), FS * MARGEN_S);
+        assert!(margen_tras_tropiezo(1_000) > FS * MARGEN_S);
     }
 
     #[test]

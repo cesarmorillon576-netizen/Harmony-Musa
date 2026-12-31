@@ -15,7 +15,7 @@ pub struct Informe {
     pub entradas: Vec<Dispositivo>,
     pub salidas: Vec<Dispositivo>,
     pub aviso: Option<String>,
-    pub retraso_ms: Option<f32>,
+    pub retraso_ms: Option<[f32; 3]>,
 }
 
 #[derive(Default)]

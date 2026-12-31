@@ -20,6 +20,8 @@ mod vigia;
 mod motor;
 #[cfg(feature = "standalone")]
 pub mod ventana;
+#[cfg(all(windows, feature = "standalone"))]
+mod wasapi;
 pub mod oraculo;
 pub mod params;
 pub mod presets;
