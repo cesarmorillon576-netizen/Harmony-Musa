@@ -317,6 +317,9 @@ fn los_valores_salen_cortos() {
     ] {
         assert_eq!(escena::corto(largo), breve);
     }
+    for (semitonos, nombre) in [(0, "Unísono"), (-5, "Cuarta"), (7, "Quinta"), (-12, "Octava"), (19, "8ª+5ª"), (24, "2 octavas")] {
+        assert_eq!(escena::intervalo(semitonos), nombre);
+    }
 }
 
 #[test]

@@ -34,6 +34,8 @@ pub const ANCHO: u32 = 1_100;
 pub const ALTO: u32 = 700;
 pub const ALTO_PLUGIN: u32 = 600;
 
+const DESCARTE: Duration = Duration::from_secs(3);
+
 #[derive(Default)]
 struct EstadoGui {
     texturas: texturas::Horno,
@@ -44,6 +46,8 @@ struct EstadoGui {
     cargando: Option<Mutex<mpsc::Receiver<(String, egui::ColorImage)>>>,
     sin_guardar: BTreeMap<String, String>,
     aviso: Option<(String, Instant)>,
+    descartar: Option<(Instant, BTreeMap<String, String>)>,
+    presets: Arc<Vec<Preset>>,
     nombre: Option<(String, String)>,
     afinador: Lectura,
     solo: Option<SoloGui>,
@@ -211,6 +215,18 @@ impl EstadoGui {
         if let Some(nuevo) = nuevo.filter(|n| *n != indice) {
             fijar_preset(params, setter, nuevo);
         }
+    }
+
+    fn pedir_recarga(&mut self, params: &MusaParams, estado: &Estado, setter: &ParamSetter) {
+        let confirmado = self.descartar.take().is_some_and(|(t, avisados)| t.elapsed() < DESCARTE && avisados == self.sin_guardar);
+        if self.sin_guardar.is_empty() || confirmado {
+            return self.recargar_y_volver(params, estado, setter);
+        }
+        self.descartar = Some((Instant::now(), self.sin_guardar.clone()));
+        self.avisar(match self.sin_guardar.len() {
+            1 => "Hay 1 preset sin guardar, pulsa otra vez para descartarlo".to_string(),
+            n => format!("Hay {n} presets sin guardar, pulsa otra vez para descartarlos"),
+        });
     }
 
     fn avisar(&mut self, texto: impl Into<String>) {
@@ -453,7 +469,12 @@ pub fn crear(params: Arc<MusaParams>, estado: Arc<Estado>) -> Option<Box<dyn Edi
             gui.abrir(&params_build, &estado_build);
         },
         move |ctx, setter, gui| {
-            let presets: Vec<Preset> = params.presets.read().map(|p| p.clone()).unwrap_or_default();
+            if let Ok(actuales) = params.presets.read() {
+                if *actuales != *gui.presets {
+                    gui.presets = Arc::new(actuales.clone());
+                }
+            }
+            let presets = gui.presets.clone();
             let vigente = usize::try_from(estado.vigente.load(Ordering::Relaxed)).ok().or_else(|| {
                 let elegido = params.preset.value().max(0) as usize;
                 (elegido < presets.len()).then_some(elegido)

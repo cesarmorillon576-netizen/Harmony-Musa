@@ -148,6 +148,30 @@ pub fn corto(texto: &str) -> String {
     }
 }
 
+const INTERVALOS: [&str; 12] = [
+    "Unísono", "2ª menor", "2ª mayor", "3ª menor", "3ª mayor", "Cuarta", "Tritono", "Quinta", "6ª menor", "6ª mayor", "7ª menor", "7ª mayor",
+];
+const CON_OCTAVA: [&str; 12] = ["Octava", "8ª+2ªm", "8ª+2ª", "8ª+3ªm", "8ª+3ª", "8ª+4ª", "8ª+trit.", "8ª+5ª", "8ª+6ªm", "8ª+6ª", "8ª+7ªm", "8ª+7ª"];
+
+pub fn intervalo(semitonos: i32) -> &'static str {
+    match semitonos.unsigned_abs() as usize {
+        n @ 0..=11 => INTERVALOS[n],
+        n @ 12..=23 => CON_OCTAVA[n - 12],
+        _ => "2 octavas",
+    }
+}
+
+fn pintar_intervalo(l: &Lienzo, semitonos: i32, (cx, cy): Punto, ancho: f32, color: Color32) {
+    let flecha = if semitonos == 0 { 0.0 } else { 13.0 };
+    let (texto, tam) = l.ajustado(intervalo(semitonos), ancho - flecha, 19.0, 11.0, Letra::Firme);
+    l.texto(&texto, cx - flecha / 2.0, cy, tam, Letra::Firme, color, Align2::CENTER_CENTER);
+    if semitonos != 0 {
+        let (x, s) = (cx + l.ancho(&texto, tam, Letra::Firme) / 2.0 + 2.0, semitonos.signum() as f32);
+        l.linea(&[(x, cy + 5.0 * s), (x, cy - 5.0 * s)], 1.8, color);
+        l.linea(&[(x - 3.5, cy - 1.5 * s), (x, cy - 5.0 * s), (x + 3.5, cy - 1.5 * s)], 1.8, color);
+    }
+}
+
 struct Plano {
     w: f32,
     h: f32,
@@ -625,7 +649,7 @@ fn cabecera(
                     gui.panel = if abierto { Panel::Pedal } else { Panel::Afinador };
                     gui.afinador = Lectura::default();
                 }
-                Boton::Recargar => gui.recargar_y_volver(params, estado, setter),
+                Boton::Recargar => gui.pedir_recarga(params, estado, setter),
             }
         }
         derecha -= 42.0;
@@ -1141,7 +1165,7 @@ fn panel_pedal(
     let (listas, visibles): (Vec<_>, Vec<_>) =
         musa_catalogo::spec(id).params.iter().enumerate().filter(|(_, s)| musa_catalogo::aplica(s, tipo)).partition(|(_, s)| elegible(s.clave));
     let n = visibles.len();
-    let columnas = if n > 4 { 3 } else { 2 };
+    let columnas = if n > 4 || n == 3 { 3 } else { 2 };
     let filas = n.div_ceil(columnas);
     let celda = w / columnas as f32;
     let mut arriba = y + 62.0;
@@ -1159,10 +1183,17 @@ fn panel_pedal(
     for (i, (indice_parametro, spec)) in visibles.into_iter().enumerate() {
         let resto = n % columnas;
         let centrado = if resto > 0 && i >= n - resto { (columnas - resto) as f32 / 2.0 } else { 0.0 };
-        let cx = x + ((i % columnas) as f32 + 0.5 + centrado) * celda;
-        let cy = arriba + radio + 4.0 + (i / columnas) as f32 * alto;
+        let (columna, fila) = match id {
+            PedalId::Octavador => (i / 2, if i == 4 { 1 } else { i % 2 }),
+            _ => (i % columnas, i / columnas),
+        };
+        let centrado = if id == PedalId::Octavador { 0.0 } else { centrado };
+        let cx = x + (columna as f32 + 0.5 + centrado) * celda;
+        let cy = arriba + radio + 4.0 + fila as f32 * alto;
         let actual = valores.get(spec.clave).copied().unwrap_or(spec.defecto);
         let i = indice_parametro * PEDALES + k;
+        let nivel = spec.clave.strip_prefix("intervalo_").and_then(|voz| valores.get(&format!("nivel_{voz}")));
+        let suena = e.suaves.hacia("voz", i, if nivel.is_some_and(|n| *n <= 0.0) { 0.0 } else { 1.0 }, CONTROL_S);
         let mut nuevo = None;
         let etiqueta_y;
         if !ajustes::opciones(id, spec.clave).is_empty() {
@@ -1171,10 +1202,14 @@ fn panel_pedal(
             }
             etiqueta_y = cy + 30.0;
         } else {
-            nuevo = perilla(l, e, i, (cx, cy), radio, spec, actual, encendida);
-            let texto = corto(&ajustes::formato(spec, nuevo.unwrap_or(actual)));
-            let (texto, tam) = l.ajustado(&texto, celda - 6.0, 21.0, 13.0, Letra::Firme);
-            l.texto(&texto, cx, cy + radio + 15.0, tam, Letra::Firme, TINTA, Align2::CENTER_CENTER);
+            nuevo = perilla(l, e, i, (cx, cy), radio, spec, actual, encendida * suena);
+            let valor = nuevo.unwrap_or(actual);
+            if spec.clave.starts_with("intervalo") {
+                pintar_intervalo(l, valor.round() as i32, (cx, cy + radio + 15.0), celda - 4.0, mezclar(APAGADO, TINTA, suena));
+            } else {
+                let (texto, tam) = l.ajustado(&corto(&ajustes::formato(spec, valor)), celda - 6.0, 21.0, 13.0, Letra::Firme);
+                l.texto(&texto, cx, cy + radio + 15.0, tam, Letra::Firme, TINTA, Align2::CENTER_CENTER);
+            }
             etiqueta_y = cy + radio + 35.0;
         }
         let (texto, tam) = l.ajustado(spec.nombre, celda - 3.0, 14.0, 11.0, Letra::Texto);
@@ -1289,8 +1324,10 @@ fn perilla(l: &mut Lienzo, e: &mut Escena, i: usize, (cx, cy): Punto, r: f32, sp
     let v = ajustes::posicion(spec, nuevo.unwrap_or(actual));
     let a = GIRO_DESDE + GIRO * v;
     l.arco((cx, cy), (r, r), GIRO_DESDE, GIRO_DESDE + GIRO, 5.0, LINO);
-    if v > 0.004 {
-        l.arco((cx, cy), (r, r), GIRO_DESDE, a, 5.0 + sobre * 1.5, mezclar(APAGADO, GRANATE, encendida));
+    let origen = if spec.min < 0.0 && spec.max > 0.0 { ajustes::posicion(spec, 0.0) } else { 0.0 };
+    if (v - origen).abs() > 0.004 {
+        let desde = GIRO_DESDE + GIRO * origen;
+        l.arco((cx, cy), (r, r), desde.min(a), desde.max(a), 5.0 + sobre * 1.5, mezclar(APAGADO, GRANATE, encendida));
     }
     l.disco(cx, cy, r * (0.68 + sobre * 0.03 - presion * 0.035), mezclar(Color32::from_rgb(0x6d, 0x5b, 0x4d), TINTA, encendida));
     if let Some(m) = &l.material {
