@@ -27,4 +27,4 @@ for pid in $(pgrep -u "$UID" -x musa); do
         sleep 0.2
     done
 done
-setsid -f pw-jack -p 256 -s 48000 "$binario" -b jack "$@" >/dev/null 2>>/tmp/musa.log
+setsid -f pw-jack -p 256 -s 48000 "$binario" "$@" >/dev/null 2>>/tmp/musa.log

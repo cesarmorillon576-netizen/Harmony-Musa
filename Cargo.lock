@@ -1700,6 +1700,7 @@ dependencies = [
  "egui-baseview",
  "ia-flujo",
  "image",
+ "jack",
  "musa-catalogo",
  "nih_plug",
  "nih_plug_egui",

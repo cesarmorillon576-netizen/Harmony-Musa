@@ -11,15 +11,18 @@ use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::params::MusaParams;
 use crate::solo::Dispositivo;
-use crate::vigia::{faltante, Informe, Pizarra, INQUIETO, LATIDO, TRANQUILO};
+use crate::vigia::{Informe, Pizarra};
 use crate::{Estado, Procesador};
 
 const COLA: usize = 1 << 15;
-const BLOQUE: usize = 1024;
+pub(crate) const LATIDO: Duration = Duration::from_millis(80);
+pub(crate) const TRANQUILO: Duration = Duration::from_secs(3);
+pub(crate) const INQUIETO: Duration = Duration::from_millis(700);
+pub(crate) const BLOQUE: usize = 1024;
 const CUADROS: usize = 1 << 14;
 const FUNDIDO: f32 = 1.0 / 256.0;
 const CALLADO: Duration = Duration::from_secs(2);
-const SILENCIO_S: f32 = 3.0;
+pub(crate) const SILENCIO_S: f32 = 3.0;
 const TROPIEZOS: u32 = 2;
 const MARGEN_S: f64 = 0.002;
 pub(crate) const ARRANQUE_S: f64 = 3.0;
@@ -157,7 +160,7 @@ fn afinar_hilo() {
 }
 
 #[allow(deprecated)]
-fn sin_denormales() {
+pub(crate) fn sin_denormales() {
     #[cfg(target_arch = "x86_64")]
     unsafe {
         use std::arch::x86_64::{_mm_getcsr, _mm_setcsr};
@@ -465,6 +468,15 @@ fn abrir(entradas: &[(String, Device)], salidas: &[(String, Device)], eleccion: 
     Some((Audio { _entrada: entrada, _salida: stream, senales, eleccion, vistas: [(0, Instant::now()); 2] }, conectada))
 }
 
+pub(crate) fn faltante(entrada: bool, salida: bool) -> Option<&'static str> {
+    match (entrada, salida) {
+        (true, true) => Some("Interfaz desconectada"),
+        (true, false) => Some("Entrada desconectada"),
+        (false, true) => Some("Salida desconectada"),
+        (false, false) => None,
+    }
+}
+
 #[derive(Default)]
 struct Ruta {
     eleccion: Option<(Option<String>, String)>,
@@ -696,6 +708,14 @@ mod tests {
         assert!(!ruta.rapida(None, false));
         assert!(!ruta.rapida(Some(&guitarra), false));
         assert!(ruta.rapida(Some(&otra), false));
+    }
+
+    #[test]
+    fn dice_que_se_desconecto() {
+        assert_eq!(faltante(false, false), None);
+        assert_eq!(faltante(true, false), Some("Entrada desconectada"));
+        assert_eq!(faltante(false, true), Some("Salida desconectada"));
+        assert_eq!(faltante(true, true), Some("Interfaz desconectada"));
     }
 
     #[test]

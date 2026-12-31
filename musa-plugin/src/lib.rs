@@ -18,6 +18,8 @@ pub mod solo;
 mod vigia;
 #[cfg(feature = "standalone")]
 mod motor;
+#[cfg(all(target_os = "linux", feature = "standalone"))]
+mod servidor;
 #[cfg(feature = "standalone")]
 pub mod ventana;
 #[cfg(all(windows, feature = "standalone"))]
@@ -172,7 +174,7 @@ impl Default for Musa {
         Self {
             procesador: Procesador::nuevo(Arc::default(), Arc::default()),
             entrada_mono: false,
-            motor_propio: solo::con_motor(),
+            motor_propio: cfg!(feature = "standalone") && solo::es_solo(),
         }
     }
 }

@@ -150,7 +150,7 @@ pub use sistema::seguir_tamano;
 
 pub fn argumentos() -> Vec<String> {
     let mut lista: Vec<String> = std::env::args().collect();
-    if crate::solo::con_motor() {
+    if crate::solo::es_solo() {
         lista.extend(["-b", "dummy"].map(String::from));
         #[cfg(windows)]
         lista.push(format!("--dpi-scale={:.3}", sistema::escala(crate::gui::ANCHO, crate::gui::ALTO_PLUGIN)));
