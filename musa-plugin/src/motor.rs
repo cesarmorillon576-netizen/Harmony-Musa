@@ -18,6 +18,7 @@ const BLOQUE: usize = 1024;
 const CUADROS: usize = 1 << 14;
 const FUNDIDO: f32 = 1.0 / 256.0;
 const CALLADO: Duration = Duration::from_secs(2);
+const SILENCIO_S: f32 = 3.0;
 const MARGEN_S: f64 = 0.002;
 const EXCESO_S: f64 = 0.020;
 const AJUSTE_MAXIMO: f64 = 0.002;
@@ -162,15 +163,18 @@ fn sin_denormales() {
     }
 }
 
-fn dejar_entrar<T: SizedSample>(datos: &[T], canales: usize, cola: &mut Producer<[f32; 2]>)
+fn dejar_entrar<T: SizedSample>(datos: &[T], canales: usize, cola: &mut Producer<[f32; 2]>) -> bool
 where
     f32: FromSample<T>,
 {
+    let mut suena = false;
     for cuadro in datos.chunks_exact(canales) {
         let izq = f32::from_sample_(cuadro[0]);
         let der = cuadro.get(1).map_or(izq, |m| f32::from_sample_(*m));
+        suena |= izq != 0.0 || der != 0.0;
         let _ = cola.push([izq, der]);
     }
+    suena
 }
 
 fn dejar_salir<T: SizedSample + FromSample<f32>>(cuadros: &mut [T], canales: usize, izq: &[f32], der: &[f32]) {
@@ -191,6 +195,7 @@ struct Senales {
     vueltas_entrada: AtomicU32,
     vueltas_salida: AtomicU32,
     espera_entrada: AtomicU32,
+    silencio: AtomicU32,
     bloque: Arc<AtomicU32>,
     retraso: AtomicU32,
 }
@@ -204,6 +209,10 @@ struct Audio {
 }
 
 impl Audio {
+    fn en_silencio(&self) -> bool {
+        f32::from_bits(self.senales.silencio.load(Ordering::Relaxed)) >= SILENCIO_S
+    }
+
     fn detenido(&mut self) -> bool {
         let entrada = self._entrada.is_some().then_some(&self.senales.vueltas_entrada);
         let vueltas = [entrada, Some(&self.senales.vueltas_salida)];
@@ -259,6 +268,7 @@ fn abrir_entrada(aparato: &Device, config: &SupportedStreamConfig, fs: cpal::Sam
     let fs_entrada = config.sample_rate().0 as f32;
     let (medidas, fallas) = (senales.clone(), senales.clone());
     let mut afinado = false;
+    let mut silencio = 0.0;
     let flujo = flujo(config);
     let stream = segun_formato!(config.sample_format(), T => aparato.build_input_stream(
         &flujo,
@@ -272,7 +282,8 @@ fn abrir_entrada(aparato: &Device, config: &SupportedStreamConfig, fs: cpal::Sam
             medidas.espera_entrada.store(((espera - bloque).max(0.0) * 1000.0).to_bits(), Ordering::Relaxed);
             medidas.vueltas_entrada.fetch_add(1, Ordering::Relaxed);
             medidas.bloque.fetch_max((datos.len() / canales) as u32, Ordering::Relaxed);
-            dejar_entrar(datos, canales, &mut productor);
+            silencio = if dejar_entrar(datos, canales, &mut productor) { 0.0 } else { silencio + bloque };
+            medidas.silencio.store(silencio.to_bits(), Ordering::Relaxed);
         },
         move |_| fallas.fallo.store(true, Ordering::Release),
         None,
@@ -374,13 +385,16 @@ pub(crate) fn vigilar(pizarra: Weak<Mutex<Pizarra>>, params: Arc<MusaParams>, es
     let mut audio: Option<Audio> = None;
     let mut ultima: Option<(Instant, bool)> = None;
     let mut conectada = true;
+    let mut en_silencio = false;
     loop {
         let Some(viva) = pizarra.upgrade() else { return };
         let fallo = audio.as_mut().is_some_and(Audio::detenido);
+        let callada = audio.as_ref().is_some_and(Audio::en_silencio);
+        let cambio = std::mem::replace(&mut en_silencio, callada) != callada;
         let toca = {
             let Ok(mut p) = viva.lock() else { return };
             let vencida = ultima.is_none_or(|(t, sano)| t.elapsed() > if sano { TRANQUILO } else { INQUIETO });
-            (std::mem::take(&mut p.urgente) || fallo || vencida).then(|| (p.entrada.clone(), p.salida.clone()))
+            (std::mem::take(&mut p.urgente) || fallo || cambio || vencida).then(|| (p.entrada.clone(), p.salida.clone()))
         };
         if let Some((entrada, salida)) = toca {
             let Some((entradas, salidas)) = a_salvo(|| Some((aparatos(&host, true), aparatos(&host, false)))) else {
@@ -402,7 +416,8 @@ pub(crate) fn vigilar(pizarra: Weak<Mutex<Pizarra>>, params: Arc<MusaParams>, es
             let aviso = faltante(sin_entrada, sin_salida)
                 .or((audio.is_none()).then_some("No pude abrir la salida"))
                 .or((!conectada).then_some(if cfg!(windows) { "No pude abrir la entrada, revisa el permiso del micrófono" } else { "No pude abrir la entrada" }))
-                .or(entrada.is_none().then_some("Elige la entrada de tu guitarra"));
+                .or(entrada.is_none().then_some("Elige la entrada de tu guitarra"))
+                .or(audio.as_ref().is_some_and(Audio::en_silencio).then_some(if cfg!(windows) { "No llega sonido, revisa el micrófono en Windows" } else { "No llega sonido de la entrada" }));
             ultima = Some((Instant::now(), aviso.is_none() || (audio.is_some() && !sin_entrada && !sin_salida)));
             if let Ok(mut p) = viva.lock() {
                 p.informe = Informe { entradas: para_mostrar(&entradas), salidas: para_mostrar(&salidas), aviso: aviso.map(String::from), retraso_ms: None };
@@ -530,11 +545,13 @@ mod tests {
     #[test]
     fn acomoda_los_canales_de_cada_interfaz() {
         let (mut productor, mut consumidor) = RingBuffer::new(8);
-        dejar_entrar(&[16_384i16, -16_384], 1, &mut productor);
+        assert!(dejar_entrar(&[16_384i16, -16_384], 1, &mut productor));
         assert_eq!(consumidor.pop(), Ok([0.5, 0.5]));
         assert_eq!(consumidor.pop(), Ok([-0.5, -0.5]));
-        dejar_entrar(&[0.1f32, 0.2, 0.9, 0.9], 4, &mut productor);
+        assert!(dejar_entrar(&[0.1f32, 0.2, 0.9, 0.9], 4, &mut productor));
         assert_eq!(consumidor.pop(), Ok([0.1, 0.2]));
+        assert!(!dejar_entrar(&[0i16; 4], 2, &mut productor));
+        assert!(dejar_entrar(&[0i16, 0, 0, 1], 2, &mut productor));
         let mut mono = [0.0f32; 1];
         dejar_salir(&mut mono, 1, &[0.2], &[0.4]);
         assert!((mono[0] - 0.3).abs() < 1e-6);

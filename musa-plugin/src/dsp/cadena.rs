@@ -378,7 +378,7 @@ impl Cadena {
     fn salida(&mut self, izq: &mut [f32], der: &mut [f32]) {
         for (l, r) in izq.iter_mut().zip(der.iter_mut()) {
             let g = self.compensacion.siguiente() * self.ganancia_salida.siguiente();
-            let (x, y) = (*l * g, *r * g);
+            let [x, y] = [*l * g, *r * g].map(|m| if m.is_finite() { m } else { 0.0 });
             let limite = self.limitador.siguiente(x.abs().max(y.abs()));
             let volumen = self.volumen.siguiente();
             *l = x * limite * volumen;
@@ -460,6 +460,31 @@ mod tests {
             assert!((a - b).abs() < 1e-6);
         }
         assert_eq!(izq, der);
+    }
+
+    #[test]
+    fn un_pedal_descompuesto_no_llega_a_la_salida() {
+        struct Roto;
+        impl Pedal for Roto {
+            fn preparar(&mut self, _frecuencia: f32, _max_bloque: usize) {}
+            fn reiniciar(&mut self) {}
+            fn aplicar(&mut self, _valores: &BTreeMap<String, f32>) {}
+            fn procesar(&mut self, izq: &mut [f32], der: &mut [f32]) {
+                izq.fill(f32::NAN);
+                der.fill(f32::INFINITY);
+            }
+        }
+        let mut cadena = Cadena::nueva();
+        cadena.poner(PedalId::Chorus, Box::new(Roto));
+        cadena.preparar(FS, BLOQUE);
+        cadena.encender(PedalId::Chorus, true);
+        let (mut izq, mut der) = (vec![0.1; 4800], vec![0.1; 4800]);
+        procesar_por_bloques(&mut cadena, &mut izq, &mut der, |_, _| {});
+        assert!(izq.iter().chain(&der).all(|x| x.is_finite() && x.abs() <= TECHO));
+        cadena.encender(PedalId::Chorus, false);
+        let (mut izq, mut der) = (vec![0.1; 4800], vec![0.1; 4800]);
+        procesar_por_bloques(&mut cadena, &mut izq, &mut der, |_, _| {});
+        assert!((izq[4799] - 0.1).abs() < 1e-3);
     }
 
     #[test]
