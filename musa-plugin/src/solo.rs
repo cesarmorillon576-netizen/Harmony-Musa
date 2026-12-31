@@ -9,6 +9,10 @@ pub fn es_solo() -> bool {
     std::env::var_os("MUSA_SOLO").is_some()
 }
 
+pub fn con_motor() -> bool {
+    cfg!(feature = "standalone") && es_solo() && (!cfg!(target_os = "linux") || std::env::var_os("MUSA_MOTOR").is_some())
+}
+
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct AjustesSolo {
@@ -109,6 +113,10 @@ pub fn agrupar(puertos: &[String], captura: bool) -> Vec<Dispositivo> {
 }
 
 pub fn por_defecto(captura: bool) -> Option<String> {
+    #[cfg(feature = "standalone")]
+    if con_motor() {
+        return if captura { None } else { crate::motor::salida_del_sistema() };
+    }
     let orden = if captura { "get-default-source" } else { "get-default-sink" };
     let salida = Command::new("pactl").arg(orden).output().ok().filter(|s| s.status.success())?;
     Some(String::from_utf8_lossy(&salida.stdout).trim().to_string()).filter(|s| !s.is_empty())

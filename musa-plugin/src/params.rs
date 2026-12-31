@@ -80,7 +80,7 @@ impl Default for MusaParams {
         let presets = Arc::new(RwLock::new(Vec::new()));
         let para_etiqueta = presets.clone();
         Self {
-            editor_state: EguiState::from_size(gui::ANCHO, if crate::solo::es_solo() { gui::ALTO } else { gui::ALTO_PLUGIN }),
+            editor_state: EguiState::from_size(gui::ANCHO, if crate::solo::es_solo() && !cfg!(windows) { gui::ALTO } else { gui::ALTO_PLUGIN }),
             presets,
             compensaciones: Arc::new(RwLock::new(Vec::new())),
             calibracion: Arc::new(RwLock::new(0)),

@@ -17,6 +17,8 @@ mod nuevo;
 pub mod solo;
 mod vigia;
 #[cfg(feature = "standalone")]
+mod motor;
+#[cfg(feature = "standalone")]
 pub mod ventana;
 pub mod oraculo;
 pub mod params;
@@ -83,94 +85,36 @@ pub fn recargar_presets(params: &MusaParams, manda_el_disco: bool) {
     }
 }
 
-pub struct Musa {
+pub struct Procesador {
     params: Arc<MusaParams>,
     estado: Arc<Estado>,
     cadena: Cadena,
     aplicador: Aplicador,
     recargas_vistas: u32,
     ediciones_vistas: u32,
-    entrada_mono: bool,
 }
 
-impl Default for Musa {
-    fn default() -> Self {
+impl Procesador {
+    pub fn nuevo(params: Arc<MusaParams>, estado: Arc<Estado>) -> Self {
         Self {
-            params: Arc::new(MusaParams::default()),
-            estado: Arc::new(Estado::default()),
+            params,
+            estado,
             cadena: Cadena::completa(),
             aplicador: Aplicador::default(),
             recargas_vistas: 0,
             ediciones_vistas: 0,
-            entrada_mono: false,
         }
     }
-}
 
-impl Plugin for Musa {
-    const NAME: &'static str = "Harmony Musa";
-    const VENDOR: &'static str = "César";
-    const URL: &'static str = "https://github.com/cmorillon/Harmony-Musa";
-    const EMAIL: &'static str = "";
-    const VERSION: &'static str = env!("CARGO_PKG_VERSION");
-
-    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[
-        AudioIOLayout {
-            main_input_channels: NonZeroU32::new(2),
-            main_output_channels: NonZeroU32::new(2),
-            ..AudioIOLayout::const_default()
-        },
-        AudioIOLayout {
-            main_input_channels: NonZeroU32::new(1),
-            main_output_channels: NonZeroU32::new(2),
-            ..AudioIOLayout::const_default()
-        },
-    ];
-
-    const SAMPLE_ACCURATE_AUTOMATION: bool = true;
-
-    type SysExMessage = ();
-    type BackgroundTask = ();
-
-    fn params(&self) -> Arc<dyn Params> {
-        self.params.clone()
-    }
-
-    fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Box<dyn Editor>> {
-        gui::crear(self.params.clone(), self.estado.clone())
-    }
-
-    fn initialize(
-        &mut self,
-        audio_io_layout: &AudioIOLayout,
-        buffer_config: &BufferConfig,
-        _context: &mut impl InitContext<Self>,
-    ) -> bool {
-        self.estado
-            .frecuencia
-            .store(buffer_config.sample_rate, Ordering::Relaxed);
-        self.entrada_mono = audio_io_layout.main_input_channels == NonZeroU32::new(1);
+    pub fn preparar(&mut self, frecuencia: f32, max_bloque: usize) {
+        self.estado.frecuencia.store(frecuencia, Ordering::Relaxed);
         self.cadena.fijar_entrada_db(self.params.entrada.value());
         self.cadena.fijar_salida_db(self.params.salida.value());
-        self.cadena.preparar(
-            buffer_config.sample_rate,
-            buffer_config.max_buffer_size as usize,
-        );
-        recargar_presets(&self.params, false);
+        self.cadena.preparar(frecuencia, max_bloque);
         self.aplicador.invalidar();
-        true
     }
 
-    fn reset(&mut self) {
-        self.cadena.reiniciar();
-    }
-
-    fn process(
-        &mut self,
-        buffer: &mut Buffer,
-        _aux: &mut AuxiliaryBuffers,
-        _context: &mut impl ProcessContext<Self>,
-    ) -> ProcessStatus {
+    pub fn procesar(&mut self, izq: &mut [f32], der: &mut [f32]) {
         let recargas = self.estado.recargas.load(Ordering::Acquire);
         if recargas != self.recargas_vistas {
             self.recargas_vistas = recargas;
@@ -205,12 +149,6 @@ impl Plugin for Musa {
         let vigente = self.aplicador.vigente().map_or(-1, |v| v as i32);
         self.estado.vigente.store(vigente, Ordering::Relaxed);
 
-        let canales = buffer.as_slice();
-        let (izq, resto) = canales.split_at_mut(1);
-        let (izq, der) = (&mut *izq[0], &mut *resto[0]);
-        if self.entrada_mono {
-            der.copy_from_slice(izq);
-        }
         let abierta = self.params.editor_state.is_open();
         let afinando = abierta && self.estado.afinando.load(Ordering::Relaxed);
         self.cadena.fijar_silencio(afinando && self.estado.silenciar.load(Ordering::Relaxed));
@@ -218,6 +156,90 @@ impl Plugin for Musa {
         if abierta {
             self.cadena.publicar(&self.estado.pulsos);
         }
+    }
+}
+
+pub struct Musa {
+    procesador: Procesador,
+    entrada_mono: bool,
+    motor_propio: bool,
+}
+
+impl Default for Musa {
+    fn default() -> Self {
+        Self {
+            procesador: Procesador::nuevo(Arc::default(), Arc::default()),
+            entrada_mono: false,
+            motor_propio: solo::con_motor(),
+        }
+    }
+}
+
+impl Plugin for Musa {
+    const NAME: &'static str = "Harmony Musa";
+    const VENDOR: &'static str = "César";
+    const URL: &'static str = "https://github.com/cmorillon/Harmony-Musa";
+    const EMAIL: &'static str = "";
+    const VERSION: &'static str = env!("CARGO_PKG_VERSION");
+
+    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[
+        AudioIOLayout {
+            main_input_channels: NonZeroU32::new(2),
+            main_output_channels: NonZeroU32::new(2),
+            ..AudioIOLayout::const_default()
+        },
+        AudioIOLayout {
+            main_input_channels: NonZeroU32::new(1),
+            main_output_channels: NonZeroU32::new(2),
+            ..AudioIOLayout::const_default()
+        },
+    ];
+
+    const SAMPLE_ACCURATE_AUTOMATION: bool = true;
+
+    type SysExMessage = ();
+    type BackgroundTask = ();
+
+    fn params(&self) -> Arc<dyn Params> {
+        self.procesador.params.clone()
+    }
+
+    fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Box<dyn Editor>> {
+        gui::crear(self.procesador.params.clone(), self.procesador.estado.clone())
+    }
+
+    fn initialize(
+        &mut self,
+        audio_io_layout: &AudioIOLayout,
+        buffer_config: &BufferConfig,
+        _context: &mut impl InitContext<Self>,
+    ) -> bool {
+        self.entrada_mono = audio_io_layout.main_input_channels == NonZeroU32::new(1);
+        recargar_presets(&self.procesador.params, false);
+        self.procesador.preparar(buffer_config.sample_rate, buffer_config.max_buffer_size as usize);
+        true
+    }
+
+    fn reset(&mut self) {
+        self.procesador.cadena.reiniciar();
+    }
+
+    fn process(
+        &mut self,
+        buffer: &mut Buffer,
+        _aux: &mut AuxiliaryBuffers,
+        _context: &mut impl ProcessContext<Self>,
+    ) -> ProcessStatus {
+        if self.motor_propio {
+            return ProcessStatus::KeepAlive;
+        }
+        let canales = buffer.as_slice();
+        let (izq, resto) = canales.split_at_mut(1);
+        let (izq, der) = (&mut *izq[0], &mut *resto[0]);
+        if self.entrada_mono {
+            der.copy_from_slice(izq);
+        }
+        self.procesador.procesar(izq, der);
         ProcessStatus::KeepAlive
     }
 }

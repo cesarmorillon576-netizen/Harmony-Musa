@@ -31,7 +31,7 @@ Download your version from [Releases](https://github.com/cmorillon/Harmony-Musa/
 
 **Linux.** Includes the plugin and the standalone version. Open a terminal in the folder and run `./instalar.sh`. The standalone version needs `pw-jack`, `pw-link` and `pactl`. This is where I use it: Linux Mint 22.3 with PipeWire.
 
-**Windows.** Plugin only. It isn't signed, so before unzipping, right-click the zip, open Properties, check **Unblock** and accept. Then copy `Harmony Musa.clap` to `C:\Program Files\Common Files\CLAP` and `Harmony Musa.vst3` to `C:\Program Files\Common Files\VST3`.
+**Windows.** Includes the plugin and the standalone version. They aren't signed, so before unzipping, right-click the zip, open Properties, check **Unblock** and accept. To play without a DAW, open `Harmony Musa.exe` and choose your guitar input in the gear. For the plugin, copy `Harmony Musa.clap` to `C:\Program Files\Common Files\CLAP` and `Harmony Musa.vst3` to `C:\Program Files\Common Files\VST3`.
 
 **Mac.** Plugin only. Copy `Harmony Musa.clap` to `~/Library/Audio/Plug-Ins/CLAP` and `Harmony Musa.vst3` to `~/Library/Audio/Plug-Ins/VST3`. It isn't signed by Apple, so run this once:
 
@@ -39,7 +39,7 @@ Download your version from [Releases](https://github.com/cmorillon/Harmony-Musa/
 xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/{CLAP,VST3}/Harmony\ Musa.*
 ```
 
-I tested the Windows version with Reaper. I haven't tried the Mac one on a real computer yet. If something breaks, open an [issue](https://github.com/cmorillon/Harmony-Musa/issues), in English or Spanish.
+I tested the Windows plugin with Reaper. I haven't tried the Mac one on a real computer yet. If something breaks, open an [issue](https://github.com/cmorillon/Harmony-Musa/issues), in English or Spanish.
 
 ### Reaper on Linux
 

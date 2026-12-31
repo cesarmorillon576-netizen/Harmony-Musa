@@ -115,7 +115,7 @@ fn elegir_gabinete(params: &MusaParams, estado: &Estado, gui: &mut EstadoGui, in
     pedir_calibracion(params, gui, indice, Duration::ZERO);
 }
 
-fn solo_inicio(gui: &mut EstadoGui, params: &MusaParams, setter: &ParamSetter) {
+fn solo_inicio(gui: &mut EstadoGui, params: &Arc<MusaParams>, estado: &Arc<Estado>, setter: &ParamSetter) {
     if gui.solo.is_some() || !crate::solo::es_solo() {
         return;
     }
@@ -138,7 +138,7 @@ fn solo_inicio(gui: &mut EstadoGui, params: &MusaParams, setter: &ParamSetter) {
         },
     };
     gui.solo = Some(SoloGui {
-        vigia: crate::vigia::Vigia::nuevo(ajustes.entrada.clone(), ajustes.salida.clone()),
+        vigia: crate::vigia::Vigia::nuevo(ajustes.entrada.clone(), ajustes.salida.clone(), params, estado),
         ajustes,
         informe: Default::default(),
         escribir: None,
@@ -458,7 +458,7 @@ pub fn crear(params: Arc<MusaParams>, estado: Arc<Estado>) -> Option<Box<dyn Edi
                 let elegido = params.preset.value().max(0) as usize;
                 (elegido < presets.len()).then_some(elegido)
             });
-            solo_inicio(gui, &params, setter);
+            solo_inicio(gui, &params, &estado, setter);
             solo_mantener(gui, &params);
             recalibrar_pendiente(&params, &estado, gui);
             gui.recibir_iconos(ctx);
