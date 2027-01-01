@@ -83,9 +83,9 @@ jobs:
             lipo "$au/Contents/PlugIns/Harmony Musa.clap/Contents/MacOS/Harmony Musa" -verify_arch x86_64 arm64
             codesign --force --deep --sign - "$au"
             codesign --verify --deep --strict "$au"
-            for sdk in "$RUNNER_TEMP/au/_deps/clap-wrapper-src" $(find "$RUNNER_TEMP/au" -type d -path '*cpm/*' \( -name clap -o -name AudioUnitSDK \) -prune); do
+            for sdk in _deps/clap-wrapper-src _deps/clap-wrapper-build/cpm/clap cpm/AudioUnitSDK; do
               echo "== $(basename "$sdk")"
-              cat "$sdk"/LICENSE*
+              cat "$RUNNER_TEMP/au/$sdk"/LICENSE*
             done > "$paquete/LICENSES-AU.txt"
             ditto -c -k --keepParent "$paquete" "$paquete.zip"
           fi
