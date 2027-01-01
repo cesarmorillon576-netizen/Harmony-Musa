@@ -75,14 +75,22 @@ jobs:
             codesign --verify --strict "$paquete/Harmony Musa.app"
             ditto -c -k --keepParent "$paquete" "$paquete.zip"
           fi
-      - name: Abrir la app de Mac
+      - name: Abrir una copia de la app de Mac sin exigir GPU
         if: matrix.nombre == 'Mac'
         run: |
-          open --stderr "$PWD/app.log" "Harmony-Musa-Mac/Harmony Musa.app"
+          fuentes=(~/.cargo/git/checkouts/baseview-*/*/src/gl/macos.rs)
+          for f in "${fuentes[@]}"; do cp "$f" "$f.original"; done
+          sed -i '' '/NSOpenGLPFAAccelerated as u32,/d' "${fuentes[@]}"
+          CARGO_TARGET_DIR="$RUNNER_TEMP/prueba" cargo build --locked -p musa-plugin --features standalone --bin musa
+          for f in "${fuentes[@]}"; do mv "$f.original" "$f"; done
+          cp -R "Harmony-Musa-Mac/Harmony Musa.app" "$RUNNER_TEMP/Prueba.app"
+          cp "$RUNNER_TEMP/prueba/debug/musa" "$RUNNER_TEMP/Prueba.app/Contents/MacOS/Harmony Musa"
+          codesign --force --sign - "$RUNNER_TEMP/Prueba.app"
+          open --stderr "$PWD/app.log" "$RUNNER_TEMP/Prueba.app"
           sleep 15
           screencapture -x foto.png || true
           cat app.log || true
-          pgrep -fl "Harmony Musa.app" || { cat ~/Library/Logs/DiagnosticReports/*Musa* 2>/dev/null | head -c 6000; exit 1; }
+          pgrep -f "Prueba.app"
       - uses: actions/upload-artifact@v4
         if: always() && matrix.nombre == 'Mac'
         with:
