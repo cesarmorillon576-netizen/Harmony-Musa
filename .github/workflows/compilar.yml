@@ -73,8 +73,31 @@ jobs:
             plutil -lint "$app/Info.plist"
             codesign --force --sign - "$paquete/Harmony Musa.app"
             codesign --verify --strict "$paquete/Harmony Musa.app"
+            cp -R "target/bundled/Harmony Musa.clap" "$RUNNER_TEMP/musa.clap"
+            cmake -S musa-plugin/mac/au -B "$RUNNER_TEMP/au" -DCMAKE_BUILD_TYPE=Release -DMUSA_VERSION="$version" -DMUSA_CLAP="$RUNNER_TEMP/musa.clap"
+            cmake --build "$RUNNER_TEMP/au" --target musa_au --parallel
+            au="$paquete/Harmony Musa.component"
+            cp -R "$RUNNER_TEMP/au/salida/Harmony Musa.component" "$au"
+            plutil -lint "$au/Contents/Info.plist"
+            lipo "$au/Contents/MacOS/Harmony Musa" -verify_arch x86_64 arm64
+            lipo "$au/Contents/PlugIns/Harmony Musa.clap/Contents/MacOS/Harmony Musa" -verify_arch x86_64 arm64
+            codesign --force --deep --sign - "$au"
+            codesign --verify --deep --strict "$au"
+            for sdk in "$RUNNER_TEMP/au/_deps/clap-wrapper-src" $(find "$RUNNER_TEMP/au" -type d -path '*cpm/*' \( -name clap -o -name AudioUnitSDK \) -prune); do
+              echo "== $(basename "$sdk")"
+              cat "$sdk"/LICENSE*
+            done > "$paquete/LICENSES-AU.txt"
             ditto -c -k --keepParent "$paquete" "$paquete.zip"
           fi
+      - name: Validar el AU con la herramienta de Apple
+        if: matrix.nombre == 'Mac'
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          ditto -x -k Harmony-Musa-Mac.zip "$RUNNER_TEMP/zip"
+          cp -R "$RUNNER_TEMP/zip/Harmony-Musa-Mac/Harmony Musa.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          sleep 5
+          auval -v aufx musa CMor
       - name: Abrir una copia de la app de Mac sin exigir GPU
         if: matrix.nombre == 'Mac'
         run: |
