@@ -178,6 +178,7 @@ const INGLES: &[(&str, &str)] = &[
     ("Elige la entrada de tu guitarra", "Choose your guitar input"),
     ("Elige por dónde quieres escuchar", "Choose where you want to listen"),
     ("No llega sonido, revisa el micrófono en Windows", "No sound coming in, check the microphone in Windows"),
+    ("No llega sonido, revisa el permiso del micrófono", "No sound coming in, check the microphone permission"),
     ("No llega sonido de la entrada", "No sound from the input"),
     ("No pude conectar", "Could not connect"),
     ("El aparato no tiene puertos", "The device has no ports"),

@@ -61,9 +61,37 @@ jobs:
             cp target/release/musa.exe "$paquete/Harmony Musa.exe"
             7z a "$paquete.zip" "$paquete"
           else
+            app="$paquete/Harmony Musa.app/Contents"
+            for chip in x86_64 aarch64; do
+              cargo build --release --locked -p musa-plugin --features standalone --bin musa --target "$chip-apple-darwin"
+            done
+            mkdir -p "$app/MacOS" "$app/Resources"
+            lipo -create target/{x86_64,aarch64}-apple-darwin/release/musa -output "$app/MacOS/Harmony Musa"
+            cp musa-plugin/mac/icono.icns "$app/Resources/"
+            version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+            sed "s/VERSION/$version/" musa-plugin/mac/Info.plist > "$app/Info.plist"
+            plutil -lint "$app/Info.plist"
+            codesign --force --sign - "$paquete/Harmony Musa.app"
+            codesign --verify --strict "$paquete/Harmony Musa.app"
             ditto -c -k --keepParent "$paquete" "$paquete.zip"
           fi
+      - name: Abrir la app de Mac
+        if: matrix.nombre == 'Mac'
+        run: |
+          open --stderr "$PWD/app.log" "Harmony-Musa-Mac/Harmony Musa.app"
+          sleep 15
+          screencapture -x foto.png || true
+          cat app.log || true
+          pgrep -fl "Harmony Musa.app" || { cat ~/Library/Logs/DiagnosticReports/*Musa* 2>/dev/null | head -c 6000; exit 1; }
       - uses: actions/upload-artifact@v4
+        if: always() && matrix.nombre == 'Mac'
+        with:
+          name: foto-mac
+          path: |
+            foto.png
+            app.log
+      - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: Harmony-Musa-${{ matrix.nombre }}
           path: Harmony-Musa-*.*

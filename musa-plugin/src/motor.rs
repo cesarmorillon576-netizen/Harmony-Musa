@@ -28,6 +28,13 @@ const MARGEN_S: f64 = 0.002;
 pub(crate) const ARRANQUE_S: f64 = 3.0;
 const EXCESO_S: f64 = 0.020;
 const AJUSTE_MAXIMO: f64 = 0.002;
+const SIN_SONIDO: &str = if cfg!(windows) {
+    "No llega sonido, revisa el micrófono en Windows"
+} else if cfg!(target_os = "macos") {
+    "No llega sonido, revisa el permiso del micrófono"
+} else {
+    "No llega sonido de la entrada"
+};
 
 fn curva(v: &[[f32; 2]; 4], canal: usize, t: f32) -> f32 {
     let [a, b, c, d] = [v[0][canal], v[1][canal], v[2][canal], v[3][canal]];
@@ -539,9 +546,9 @@ pub(crate) fn vigilar(pizarra: Weak<Mutex<Pizarra>>, params: Arc<MusaParams>, es
             }
             let aviso = faltante(sin_entrada, sin_salida)
                 .or((audio.is_none()).then_some("No pude abrir la salida"))
-                .or((!conectada).then_some(if cfg!(windows) { "No pude abrir la entrada, revisa el permiso del micrófono" } else { "No pude abrir la entrada" }))
+                .or((!conectada).then_some(if cfg!(any(windows, target_os = "macos")) { "No pude abrir la entrada, revisa el permiso del micrófono" } else { "No pude abrir la entrada" }))
                 .or(entrada.is_none().then_some("Elige la entrada de tu guitarra"))
-                .or(audio.as_ref().is_some_and(Audio::en_silencio).then_some(if cfg!(windows) { "No llega sonido, revisa el micrófono en Windows" } else { "No llega sonido de la entrada" }));
+                .or(audio.as_ref().is_some_and(Audio::en_silencio).then_some(SIN_SONIDO));
             ultima = Some((Instant::now(), aviso.is_none() || (audio.is_some() && !sin_entrada && !sin_salida)));
             if let Ok(mut p) = viva.lock() {
                 p.informe = Informe { entradas: para_mostrar(&entradas), salidas: para_mostrar(&salidas), aviso: aviso.map(String::from), retraso_ms: None };

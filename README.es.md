@@ -33,11 +33,7 @@ Descarga tu versión desde [Releases](https://github.com/cmorillon/Harmony-Musa/
 
 **Windows.** Trae el plugin y Musa sin DAW. No están firmados, así que antes de descomprimir haz clic derecho en el zip, entra a Propiedades, marca **Desbloquear** y acepta. Para tocar sin DAW abre `Harmony Musa.exe` y elige la entrada de tu guitarra en el engrane. Para el plugin copia `Harmony Musa.clap` a `C:\Program Files\Common Files\CLAP` y `Harmony Musa.vst3` a `C:\Program Files\Common Files\VST3`.
 
-**Mac.** Solo el plugin. Copia `Harmony Musa.clap` a `~/Library/Audio/Plug-Ins/CLAP` y `Harmony Musa.vst3` a `~/Library/Audio/Plug-Ins/VST3`. Como no está firmado por Apple, corre esto una vez:
-
-```sh
-xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/{CLAP,VST3}/Harmony\ Musa.*
-```
+**Mac.** Trae el plugin y Musa sin DAW, para Intel y Apple Silicon. Como no están firmados por Apple, abre la Terminal, escribe `xattr -dr com.apple.quarantine ` con el espacio al final, arrastra ahí la carpeta descomprimida y dale Enter. Para tocar sin DAW abre `Harmony Musa.app`, acepta el permiso del micrófono, ciérrala, ábrela otra vez y elige la entrada de tu guitarra en el engrane. Para el plugin copia `Harmony Musa.clap` a `~/Library/Audio/Plug-Ins/CLAP` y `Harmony Musa.vst3` a `~/Library/Audio/Plug-Ins/VST3`.
 
 El plugin de Windows lo probé con Reaper. La versión de Windows sin DAW es beta: todavía no la toco con una guitarra. La de Mac todavía no la pruebo en una computadora real. Si algo falla, abre un [issue](https://github.com/cmorillon/Harmony-Musa/issues).
 
