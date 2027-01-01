@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-Una pedalera para guitarra y bajo, hecha en Rust. Corre sola en Linux y Windows, o como plugin CLAP y VST3 en tu DAW.
+Una pedalera para guitarra y bajo, hecha en Rust. Corre sola en Linux, Windows y Mac, o como plugin CLAP y VST3 en tu DAW.
 
 ![Musa](docs/musa.png)
 
@@ -29,11 +29,13 @@ Trae siete presets para empezar: blues, funk, ambiental, metal y solista para gu
 
 Descarga tu versión desde [Releases](https://github.com/cmorillon/Harmony-Musa/releases) y descomprímela.
 
+**[Tutorial de instalación paso a paso](https://github.com/cmorillon/Harmony-Musa/blob/master/docs/instalar.md)**, con los pasos para cada DAW y qué hacer si algo falla.
+
 **Linux.** Trae el plugin y Musa sin DAW. Abre una terminal en la carpeta y corre `./instalar.sh`. Para usarla sin DAW hacen falta `pw-jack`, `pw-link` y `pactl`. Es donde la uso: Linux Mint 22.3 con PipeWire.
 
 **Windows.** Trae el plugin y Musa sin DAW. No están firmados, así que antes de descomprimir haz clic derecho en el zip, entra a Propiedades, marca **Desbloquear** y acepta. Para tocar sin DAW abre `Harmony Musa.exe` y elige la entrada de tu guitarra en el engrane. Para el plugin copia `Harmony Musa.clap` a `C:\Program Files\Common Files\CLAP` y `Harmony Musa.vst3` a `C:\Program Files\Common Files\VST3`.
 
-**Mac.** Trae el plugin y Musa sin DAW, para Intel y Apple Silicon. Como no están firmados por Apple, abre la Terminal, escribe `xattr -dr com.apple.quarantine ` con el espacio al final, arrastra ahí la carpeta descomprimida y dale Enter. Para tocar sin DAW abre `Harmony Musa.app`, acepta el permiso del micrófono, ciérrala, ábrela otra vez y elige la entrada de tu guitarra en el engrane. Para el plugin copia `Harmony Musa.clap` a `~/Library/Audio/Plug-Ins/CLAP` y `Harmony Musa.vst3` a `~/Library/Audio/Plug-Ins/VST3`.
+**Mac.** Trae el plugin y Musa sin DAW, para Intel y Apple Silicon. Como no están firmados por Apple, abre la Terminal, escribe `xattr -dr com.apple.quarantine ` con el espacio al final, arrastra ahí la carpeta descomprimida y dale Enter. Para tocar sin DAW abre `Harmony Musa.app`, acepta el permiso del micrófono, ciérrala, ábrela otra vez y elige la entrada de tu guitarra en el engrane. Para el plugin copia `Harmony Musa.clap` a `/Library/Audio/Plug-Ins/CLAP` y `Harmony Musa.vst3` a `/Library/Audio/Plug-Ins/VST3`.
 
 El plugin de Windows lo probé con Reaper. La versión de Windows sin DAW es beta: todavía no la toco con una guitarra. La de Mac todavía no la pruebo en una computadora real. Si algo falla, abre un [issue](https://github.com/cmorillon/Harmony-Musa/issues).
 
