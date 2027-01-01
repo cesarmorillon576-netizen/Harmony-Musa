@@ -81,10 +81,10 @@ jobs:
           fuentes=(~/.cargo/git/checkouts/baseview-*/*/src/gl/macos.rs)
           for f in "${fuentes[@]}"; do cp "$f" "$f.original"; done
           sed -i '' '/NSOpenGLPFAAccelerated as u32,/d' "${fuentes[@]}"
-          CARGO_TARGET_DIR="$RUNNER_TEMP/prueba" cargo build --locked -p musa-plugin --features standalone --bin musa
+          CARGO_TARGET_DIR="$RUNNER_TEMP/prueba" cargo build --release --locked -p musa-plugin --features standalone --bin musa
           for f in "${fuentes[@]}"; do mv "$f.original" "$f"; done
           cp -R "Harmony-Musa-Mac/Harmony Musa.app" "$RUNNER_TEMP/Prueba.app"
-          cp "$RUNNER_TEMP/prueba/debug/musa" "$RUNNER_TEMP/Prueba.app/Contents/MacOS/Harmony Musa"
+          cp "$RUNNER_TEMP/prueba/release/musa" "$RUNNER_TEMP/Prueba.app/Contents/MacOS/Harmony Musa"
           codesign --force --sign - "$RUNNER_TEMP/Prueba.app"
           open --stderr "$PWD/app.log" "$RUNNER_TEMP/Prueba.app"
           sleep 15
