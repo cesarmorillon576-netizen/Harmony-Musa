@@ -277,7 +277,22 @@ fn un_preset_nuevo_solo_trae_la_puerta_encendida() {
         }
     }
     let texto = serde_json::to_string(&p).unwrap();
-    assert_eq!(serde_json::from_str::<Preset>(&texto).unwrap(), p);
+    let mut leido: Preset = serde_json::from_str(&texto).unwrap();
+    preparar_preset(&mut leido);
+    assert_eq!(leido, p);
+}
+
+#[test]
+fn el_doblador_solo_se_escribe_si_se_usa() {
+    let mut p = preset_nuevo("Mi sonido".into(), "id".into(), "2027-01-01".into());
+    let escrito = |p: &Preset| serde_json::to_string(p).unwrap().contains("doblador");
+    assert!(!escrito(&p));
+    p.pedales.get_mut(&PedalId::Doblador).unwrap().valores.insert("apertura".into(), 0.5);
+    assert!(escrito(&p));
+    validar(&mut p.pedales);
+    let mut leido: Preset = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+    preparar_preset(&mut leido);
+    assert_eq!(leido, p);
 }
 
 #[test]

@@ -61,6 +61,8 @@ pub struct MusaParams {
     pub modo_phaser: EnumParam<Modo>,
     #[id = "modo_tremolo"]
     pub modo_tremolo: EnumParam<Modo>,
+    #[id = "modo_doblador"]
+    pub modo_doblador: EnumParam<Modo>,
     #[id = "modo_delay"]
     pub modo_delay: EnumParam<Modo>,
     #[id = "modo_reverb"]
@@ -127,6 +129,7 @@ impl Default for MusaParams {
             modo_flanger: modo("Flanger"),
             modo_phaser: modo("Phaser"),
             modo_tremolo: modo("Trémolo"),
+            modo_doblador: modo("Doblador"),
             modo_delay: modo("Delay"),
             modo_reverb: modo("Reverb"),
         }
@@ -145,6 +148,7 @@ impl MusaParams {
             PedalId::Flanger => &self.modo_flanger,
             PedalId::Phaser => &self.modo_phaser,
             PedalId::Tremolo => &self.modo_tremolo,
+            PedalId::Doblador => &self.modo_doblador,
             PedalId::Delay => &self.modo_delay,
             PedalId::Reverb => &self.modo_reverb,
         }

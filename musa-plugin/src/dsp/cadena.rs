@@ -7,6 +7,7 @@ use crate::afinador::Escucha;
 use super::chorus::Chorus;
 use super::compresor::Compresor;
 use super::delay::Delay;
+use super::doblador::Doblador;
 use super::eq::Eq;
 use super::flanger::Flanger;
 use musa_catalogo::Gabinete as Modelo;
@@ -278,6 +279,7 @@ impl Cadena {
         cadena.poner(PedalId::Flanger, Box::new(Flanger::default()));
         cadena.poner(PedalId::Phaser, Box::new(Phaser::default()));
         cadena.poner(PedalId::Tremolo, Box::new(Tremolo::default()));
+        cadena.poner(PedalId::Doblador, Box::new(Doblador::default()));
         cadena.poner(PedalId::Delay, Box::new(Delay::default()));
         cadena.poner(PedalId::Reverb, Box::new(Reverb::default()));
         cadena.fijar_gabinete(true);

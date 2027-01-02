@@ -19,11 +19,12 @@ pub enum PedalId {
     Flanger,
     Phaser,
     Tremolo,
+    Doblador,
     Delay,
     Reverb,
 }
 
-pub const PEDALES: usize = 11;
+pub const PEDALES: usize = 12;
 
 pub const ORDEN_CADENA: [PedalId; PEDALES] = [
     PedalId::Puerta,
@@ -35,6 +36,7 @@ pub const ORDEN_CADENA: [PedalId; PEDALES] = [
     PedalId::Flanger,
     PedalId::Phaser,
     PedalId::Tremolo,
+    PedalId::Doblador,
     PedalId::Delay,
     PedalId::Reverb,
 ];
@@ -74,9 +76,17 @@ pub struct Preset {
     pub descripcion: String,
     pub peticion_original: String,
     pub creado: String,
+    #[serde(serialize_with = "sin_doblador_ocioso")]
     pub pedales: BTreeMap<PedalId, PedalConfig>,
     #[serde(default)]
     pub gabinete: Gabinete,
+}
+
+fn sin_doblador_ocioso<S: serde::Serializer>(pedales: &BTreeMap<PedalId, PedalConfig>, s: S) -> Result<S::Ok, S::Error> {
+    let ocioso = |config: &PedalConfig| {
+        !config.activo && spec(PedalId::Doblador).params.iter().all(|p| config.valores.get(p.clave).is_none_or(|v| *v == p.defecto))
+    };
+    s.collect_map(pedales.iter().filter(|(id, config)| **id != PedalId::Doblador || !ocioso(config)))
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -588,6 +598,43 @@ static CATALOGO: [PedalSpec; PEDALES] = [
                 discreto: true,
                 tipos: &[],
                 descripcion: "0 es onda suave (seno), 1 es entrecortado (cuadrada)",
+            },
+        ],
+    },
+    PedalSpec {
+        id: PedalId::Doblador,
+        nombre: "Doblador",
+        descripcion: "Suena como dos guitarras tocando lo mismo, una a cada lado",
+        params: &[
+            ParamSpec {
+                clave: "apertura",
+                nombre: "Apertura",
+                min: 0.0,
+                max: 1.0,
+                defecto: 0.9,
+                discreto: false,
+                tipos: &[],
+                descripcion: "Qué tan separadas están las dos guitarras, 0 las junta al centro",
+            },
+            ParamSpec {
+                clave: "soltura",
+                nombre: "Soltura",
+                min: 0.0,
+                max: 1.0,
+                defecto: 0.5,
+                discreto: false,
+                tipos: &[],
+                descripcion: "Qué tanto se despega la segunda guitarra en tiempo y afinación",
+            },
+            ParamSpec {
+                clave: "mezcla",
+                nombre: "Mezcla",
+                min: 0.0,
+                max: 1.0,
+                defecto: 0.9,
+                discreto: false,
+                tipos: &[],
+                descripcion: "Volumen de la segunda guitarra",
             },
         ],
     },

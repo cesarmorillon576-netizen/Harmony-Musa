@@ -5,6 +5,7 @@ pub mod cadena;
 pub mod chorus;
 pub mod compresor;
 pub mod delay;
+pub mod doblador;
 pub mod eq;
 pub mod flanger;
 pub mod gabinete;

@@ -10,7 +10,7 @@ use super::*;
 
 const RENGLON_AUDIO: f32 = 34.0;
 const NOMBRES: [&str; PEDALES] = [
-    "Puerta", "Octavador", "Overdrive", "Compresor", "EQ", "Chorus", "Flanger", "Phaser", "Trémolo", "Delay", "Reverb",
+    "Puerta", "Octavador", "Overdrive", "Compresor", "EQ", "Chorus", "Flanger", "Phaser", "Trémolo", "Doblador", "Delay", "Reverb",
 ];
 const PERFIL_ALTURA: [f32; 11] = [0.0, 0.07, 0.16, 0.27, 0.38, 0.47, 0.57, 0.69, 0.8, 0.9, 1.0];
 const PERFIL_RADIO: [f32; 11] = [0.47, 0.415, 0.47, 0.75, 0.95, 1.0, 0.965, 0.81, 0.625, 0.475, 0.41];
@@ -362,6 +362,10 @@ impl Escena {
                     };
                     *eco = self.suaves.hacia("eco", i, muestra, TOQUE_S);
                 }
+            }
+            PedalId::Doblador => {
+                g.pulso[0] = suave(0, toque);
+                g.pulso[1] = crudo[0] * presencia;
             }
             PedalId::Tremolo => g.pulso[0] = suave(0, presencia * (crudo[0] - 0.6)),
             PedalId::Chorus | PedalId::Flanger | PedalId::Phaser => {

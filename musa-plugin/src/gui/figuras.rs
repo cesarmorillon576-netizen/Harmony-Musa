@@ -100,6 +100,12 @@ pub fn dibujar(l: &Lienzo, id: PedalId, x: f32, y: f32, r: f32, color: Color32, 
                 .collect();
             l.linea(&puntos, 1.8, color);
         }
+        PedalId::Doblador => {
+            for (lado, tono) in [(1.0, 0.6), (-1.0, 1.0)] {
+                let suelta = if lado > 0.0 { b * r * 0.3 } else { 0.0 };
+                pua(l, x + lado * r * (0.5 + 0.22 * a), y + suelta, r * 0.62, color.gamma_multiply(tono));
+            }
+        }
         PedalId::Delay => {
             for (i, eco) in g.ecos.into_iter().enumerate().rev() {
                 let i = i as f32;

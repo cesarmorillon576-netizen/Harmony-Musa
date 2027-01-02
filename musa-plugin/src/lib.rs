@@ -63,11 +63,11 @@ pub fn recargar_presets(params: &MusaParams, manda_el_disco: bool) {
         .into_iter()
         .map(|(_, p)| p)
         .collect();
-    let (mut fusionados, previos) = match params.presets.read() {
+    let (mut fusionados, mut previos) = match params.presets.read() {
         Ok(guardados) => (presets::reunir(&guardados, &en_disco, manda_el_disco), guardados.clone()),
         Err(_) => return,
     };
-    for preset in &mut fusionados {
+    for preset in fusionados.iter_mut().chain(&mut previos) {
         musa_catalogo::preparar_preset(preset);
     }
     let vigentes = params

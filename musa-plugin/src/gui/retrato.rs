@@ -369,7 +369,7 @@ fn retratos() {
     tocar(&mut t, 48_000 * 8, 100);
     t.retratar("/tmp/musa-r1.png");
     t.vigente = Some(neon);
-    t.gui.escena.elegido = 9;
+    t.gui.escena.elegido = 10;
     tocar(&mut t, 48_000 * 10, 13);
     t.retratar("/tmp/musa-r2.png");
     tocar(&mut t, 48_000 * 11, 60);
@@ -747,7 +747,7 @@ fn modelo(w: u32, h: u32) -> Taller {
     let mut presets = nombres.map(|n| musa_catalogo::preset_nuevo(n.into(), n.into(), "2026".into()));
     let solo = &mut presets[6];
     solo.gabinete = Gabinete::Brillante;
-    for k in [2, 3, 4, 6, 9, 10] {
+    for k in [2, 3, 4, 6, 9, 10, 11] {
         solo.pedales.get_mut(&ORDEN_CADENA[k]).unwrap().activo = true;
     }
     let valores = &mut solo.pedales.get_mut(&PedalId::Overdrive).unwrap().valores;
@@ -814,9 +814,10 @@ fn muestra() {
 #[test]
 fn relevo_sin_textos_encimados() {
     let mut t = Taller::nuevo(presets_de_prueba(), Vec2::new(1100.0, 700.0));
+    let delay = ORDEN_CADENA.iter().position(|id| *id == PedalId::Delay).unwrap();
     for n in 0..45 {
         if [0, 2, 8, 10, 21].contains(&n) {
-            t.gui.escena.elegido = if t.gui.escena.elegido == 2 { 9 } else { 2 };
+            t.gui.escena.elegido = if t.gui.escena.elegido == 2 { delay } else { 2 };
             t.vigente = Some((t.vigente.unwrap() + 1) % 3);
         }
         let cuadro = t.cuadro(1.0 / 60.0);
@@ -912,8 +913,8 @@ fn secuencias() {
         t.cuadro(0.01);
         for i in 0..n {
             let pos = match nombre {
-                "pedal" => Pos2::new(656.0, 611.0),
-                "barniz" => Pos2::new(656.0, 445.0),
+                "pedal" => t.franja(9).into(),
+                "barniz" => t.franja(5).into(),
                 _ => Pos2::new(1009.0, 386.0 + (i - 2).clamp(0, 12) as f32 * 7.0),
             };
             t.eventos.push(Event::PointerMoved(pos));

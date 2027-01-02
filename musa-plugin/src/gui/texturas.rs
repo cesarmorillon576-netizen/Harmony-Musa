@@ -354,7 +354,7 @@ mod pruebas {
                     if (2.0 * (x as f32 + 0.5) / w as f32 - 1.0).abs() > radio_vasija(v) {
                         continue;
                     }
-                    if (((y as f32 + 0.5) * 11.0 / (h as f32 - m.dientes)).fract() - 0.5).abs() > 0.37 {
+                    if (((y as f32 + 0.5) * PEDALES as f32 / (h as f32 - m.dientes)).fract() - 0.5).abs() > 0.37 {
                         continue;
                     }
                 }

@@ -12,13 +12,14 @@ The interface is in English and Spanish. Musa follows your system language, and 
 
 ## What's inside
 
-Eleven pedals, always in this order, with the cabinet after the EQ:
+Twelve pedals, always in this order, with the cabinet after the EQ:
 
-Gate → Octaver → Overdrive → Compressor → EQ → Chorus → Flanger → Phaser → Tremolo → Delay → Reverb
+Gate → Octaver → Overdrive → Compressor → EQ → Chorus → Flanger → Phaser → Tremolo → Doubler → Delay → Reverb
 
 - **Overdrive:** Boost, Overdrive, Crunch, Distortion, Fuzz and Metal.
 - **Delay:** Digital, Tape, Reverse and Modulated.
 - **Reverb:** Room, Plate, Spring, Shimmer and Modulated.
+- **Doubler:** one guitar sounds like two, one on each side.
 - **Octaver:** two voices at any interval you like. Mono sounds like a synth and follows one note at a time. Poly shifts the guitar itself, and with full chords it's still experimental.
 - **Cabinets:** five for guitar and three for bass, so you can play without an amp.
 - **Tuner:** chromatic, and it can mute the output while you tune.

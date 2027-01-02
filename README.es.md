@@ -12,13 +12,14 @@ La interfaz está en español y en inglés. Musa usa el idioma de tu sistema y p
 
 ## Qué trae
 
-Once pedales, siempre en este orden, con el gabinete después del EQ:
+Doce pedales, siempre en este orden, con el gabinete después del EQ:
 
-Puerta → Octavador → Overdrive → Compresor → EQ → Chorus → Flanger → Phaser → Trémolo → Delay → Reverb
+Puerta → Octavador → Overdrive → Compresor → EQ → Chorus → Flanger → Phaser → Trémolo → Doblador → Delay → Reverb
 
 - **Overdrive:** Boost, Overdrive, Crunch, Distorsión, Fuzz y Metal.
 - **Delay:** Digital, Cinta, Reversa y Modulado.
 - **Reverb:** Sala, Placa, Resorte, Shimmer y Modulada.
+- **Doblador:** una guitarra suena como dos, una a cada lado.
 - **Octavador:** dos voces con el intervalo que quieras. Mono suena a sintetizador y sigue una nota a la vez. Poli transpone la guitarra misma, y con acordes completos todavía es experimental.
 - **Gabinetes:** cinco de guitarra y tres de bajo, para tocar directo sin amplificador.
 - **Afinador:** cromático, y puede silenciar la salida mientras afinas.
